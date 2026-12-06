@@ -1,7 +1,7 @@
 # Infinity — Project Explanation
 
 > **Canonical Project Knowledge Document**
-> Last updated: 2026-12-06 (Phase 1 — Voice Accuracy & `"Hey Infinity"` Wake Mode, `CHANGE-003`)
+> Last updated: 2026-12-06 (Phase 1 — Wake-Phrase Tolerance & Phrasing Polish, `CHANGE-004`)
 >
 > **Naming:** The project is named **Infinity** (Python package `infinity`, CLI `infinity`, env prefix `INFINITY_`, local data under `%LOCALAPPDATA%\Infinity`, wake phrases `"Hey Infinity"` / `"Infinity"`). Training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in [FUTURE_SCOPE.md](FUTURE_SCOPE.md) (`FS-001`).
 
@@ -97,7 +97,7 @@ CLI invocation (python -m infinity voice | mic-test | text | info | devices | mo
   -> Ensure %LOCALAPPDATA%\Infinity\{logs,models} and configure rotating logger
   -> Voice mode (`"Hey Infinity"` STT wake mode, optional `openWakeWord` ONNX, or `--ptt` Push-to-Talk):
        MicrophoneStream (16 kHz mono int16, 80 ms frames, native-rate resampling fallback)
-         -> SpeechEndpointer (Silero VAD ONNX, 160 ms start / 1000 ms silence end, trailing silence trimmed)
+         -> SpeechEndpointer (Silero VAD ONNX, 160 ms start / 750 ms silence end, trailing silence trimmed)
          -> SpeechToText (gain normalization + dynamic initial_prompt + faster-whisper CUDA large-v3-turbo float16 or CPU base.en int8)
          -> extract_wake_command ("Hey Infinity" / "Infinity") -> inline command OR play_chime() + follow-up capture
          -> Assistant.handle_text() -> CommandRouter -> ToolRegistry -> AppController/SystemTools
@@ -132,7 +132,7 @@ Detailed feature workflows will be documented here as each phase is implemented.
 - **Local Voice Pipeline (Implemented in Phase 1):**
   - **Capture:** `sounddevice` 16 kHz mono int16, 80 ms frames (1280 samples), bounded drop-oldest queue, automatic native-rate fallback (e.g., WASAPI 48 kHz resampled to 16 kHz), and RMS/peak diagnostics (`mic-test`).
   - **Wake Activation / PTT:** Default `wake_word_engine = "stt"` uses Silero VAD ONNX + `faster-whisper` keyword gating (`"Hey Infinity"`, `"Infinity"`, `"OK Infinity"`, `"Hi Infinity"`) supporting both inline commands and wake-only chime + follow-up capture. Optional `wake_word_engine = "openwakeword"` supports a custom `hey_infinity.onnx` model (`threshold=0.5`, `2.0 s` refractory window, `480 ms` preroll), and `--ptt` provides Push-to-Talk mode.
-  - **VAD Endpointing:** `openwakeword.vad.VAD` (`silero_vad.onnx`, `frame_size=640`) inside frame-counted `SpeechEndpointer` (`threshold=0.45`, `160 ms` start, `1000 ms` silence end, trailing silence trimmed to `160 ms`).
+  - **VAD Endpointing:** `openwakeword.vad.VAD` (`silero_vad.onnx`, `frame_size=640`) inside frame-counted `SpeechEndpointer` (`threshold=0.45`, `160 ms` start, `750 ms` silence end, trailing silence trimmed to `160 ms`).
   - **STT:** `faster-whisper` with NVIDIA CUDA auto-detection (`large-v3-turbo`, `float16` via pip-bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12`), automatic CPU `int8` (`base.en`) fallback, gentle audio gain normalization, dynamic app/command `initial_prompt`, and configurable confidence thresholds (`-1.2` / `0.75`). All audio stays in memory—no temporary audio files are written.
   - **TTS:** `PiperTTS` (`en_GB-alan-medium`) wrapped in `FallbackTTS` with Windows `SapiTTS` (`pywin32`).
 - **Hybrid AI Routing (Planned for Phase 5):** Deterministic local commands run offline without Gemini. Complex natural-language requests will use Google Gemini structured outputs and tool calling mapped strictly onto the existing `ToolRegistry`.

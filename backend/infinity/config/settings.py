@@ -27,6 +27,10 @@ class VoiceSettings(BaseModel):
         "ok infinity",
         "okay infinity",
         "hi infinity",
+        "a infinity",
+        "ay infinity",
+        "eh infinity",
+        "oh infinity",
         "infinity",
     )
     wake_word_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -35,7 +39,7 @@ class VoiceSettings(BaseModel):
     wake_chime_enabled: bool = True
     vad_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
     speech_start_ms: int = Field(default=160, ge=80, le=2000)
-    silence_end_ms: int = Field(default=1000, ge=160, le=5000)
+    silence_end_ms: int = Field(default=750, ge=160, le=5000)
     no_speech_timeout_s: float = Field(default=5.0, ge=1.0, le=30.0)
     max_utterance_s: float = Field(default=15.0, ge=2.0, le=60.0)
     stt_model: str = "auto"

@@ -54,7 +54,7 @@ class SpeechEndpointer:
         *,
         threshold: float = 0.45,
         speech_start_ms: int = 160,
-        silence_end_ms: int = 1000,
+        silence_end_ms: int = 750,
         no_speech_timeout_s: float = 5.0,
         max_utterance_s: float = 15.0,
         frame_ms: int = 80,

@@ -13,7 +13,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from infinity.core.assistant import Assistant
-from infinity.core.command_router import extract_wake_command
+from infinity.core.command_router import extract_wake_command, is_stray_wake_or_greeting
 from infinity.core.events import VOICE_STATE_CHANGED, VOICE_WAKE_DETECTED, EventBus
 from infinity.voice.microphone import MicrophoneError
 from infinity.voice.speech_to_text import Transcription
@@ -72,6 +72,10 @@ class VoiceManager:
             "ok infinity",
             "okay infinity",
             "hi infinity",
+            "a infinity",
+            "ay infinity",
+            "eh infinity",
+            "oh infinity",
             "infinity",
         ),
         on_transcription: Callable[[Transcription], None] | None = None,
@@ -274,6 +278,10 @@ class VoiceManager:
                 if transcription.is_low_confidence:
                     self._speak_and_suppress("Sorry, I didn't catch that.")
                     self._set_state(VoiceState.IDLE)
+                    return
+
+                if is_stray_wake_or_greeting(transcription.text, self._wake_phrases):
+                    self._set_state(VoiceState.CAPTURING)
                     return
 
                 self._execute_command_text(transcription.text)

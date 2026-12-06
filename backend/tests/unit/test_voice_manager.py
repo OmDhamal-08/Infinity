@@ -382,3 +382,49 @@ def test_voice_manager_stt_keyword_wake_mode() -> None:
         mgr_ignore.run_once(frame)
     assert tts_ignore.spoken == []
     assert mgr_ignore.state == VoiceState.IDLE
+
+    # 4. Soft-H "A Infinity." wakes up, stray "Hey." stays in CAPTURING, then command executes
+    tts_stray = _FakeTts()
+    stt_stray_seq = iter(
+        [
+            Transcription("A Infinity.", -0.65, 0.0),
+            Transcription("Hey.", -0.90, 0.0),
+            Transcription("Can you tell the time?", -0.22, 0.0),
+        ]
+    )
+
+    class _StraySeqStt:
+        def transcribe(self, audio_int16: NDArray[np.int16]) -> Transcription:
+            del audio_int16
+            return next(stt_stray_seq)
+
+    mgr_stray = VoiceManager(
+        mic=_FakeMic(),
+        wake=None,
+        endpointer=SpeechEndpointer(
+            _FakeVad([0.9, 0.1, 0.1]),
+            speech_start_ms=80,
+            silence_end_ms=160,
+            frame_ms=80,
+        ),
+        stt=_StraySeqStt(),
+        tts=tts_stray,
+        assistant=assistant,
+        events=events,
+    )
+    mgr_stray._set_state(VoiceState.IDLE)
+    for _ in range(3):
+        mgr_stray.run_once(frame)
+    assert mgr_stray.state == VoiceState.CAPTURING
+
+    # Stray "Hey." keeps CAPTURING without speaking an error
+    for _ in range(3):
+        mgr_stray.run_once(frame)
+    assert mgr_stray.state == VoiceState.CAPTURING
+    assert tts_stray.spoken == []
+
+    # Follow-up command succeeds
+    for _ in range(3):
+        mgr_stray.run_once(frame)
+    assert tts_stray.spoken == ["It's 2:15 PM."]
+    assert mgr_stray.state == VoiceState.IDLE

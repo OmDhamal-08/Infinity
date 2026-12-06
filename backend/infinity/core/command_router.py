@@ -12,7 +12,34 @@ _WAKE_PREFIXES = (
     "ok infinity",
     "okay infinity",
     "hi infinity",
+    "a infinity",
+    "ay infinity",
+    "eh infinity",
+    "oh infinity",
     "infinity",
+)
+
+_WAKE_GREETING_LEADINS = (
+    "a",
+    "ay",
+    "eh",
+    "oh",
+)
+
+_BARE_GREETINGS = frozenset(
+    {
+        "hey",
+        "hi",
+        "a",
+        "ay",
+        "eh",
+        "oh",
+        "ok",
+        "okay",
+        "um",
+        "uh",
+        "hmm",
+    }
 )
 
 _FILLER_PREFIXES = (
@@ -53,13 +80,15 @@ _OPEN_APP_RE = re.compile(
     r"^(?:open(?:\s+up)?|launch|start(?:\s+up)?|run|bring\s+up|switch\s+to)\s+(?P<app>.+)$"
 )
 _TIME_RE = re.compile(
-    r"^(?:what is the (?:current )?time|what time is it|"
-    r"tell me (?:the|what) time(?: it is)?|do you know the time|current time|time)$"
+    r"^(?:what is the (?:current )?time|what time (?:is it|it is)|"
+    r"tell (?:me )?(?:the |what )?time(?: (?:is it|it is))?|"
+    r"do you know the time|current time|time)$"
 )
 _DATE_RE = re.compile(
     r"^(?:what is the (?:current )?date(?: today)?|what is todays date|todays date|"
-    r"what day is (?:it|today)(?: today)?|what is today|"
-    r"tell me (?:the|todays) date|current date|date(?: today)?)$"
+    r"what date (?:is it|it is)(?: today)?|"
+    r"what day (?:is it|it is|is today)(?: today)?|what is today|"
+    r"tell (?:me )?(?:the |todays )?date|current date|date(?: today)?)$"
 )
 _PAUSE_RE = re.compile(r"^(?:stop listening|pause listening|pause|mute|go to sleep|sleep)$")
 _HELP_RE = re.compile(r"^(?:help|help me|what can you do|list commands|show commands)$")
@@ -82,18 +111,20 @@ def extract_wake_command(
 ) -> tuple[bool, str]:
     """Check if text starts with a wake phrase and return (matched, remainder).
 
-    Allows leading filler words (e.g., "um, hey infinity, open notepad") while
-    enforcing word boundaries so words like "infinities" do not false-trigger.
+    Allows leading filler words and soft-H greeting variants (e.g., "A Infinity",
+    "um, hey infinity, open notepad") while enforcing word boundaries so words
+    like "infinities" do not false-trigger.
     """
     cleaned = _clean_text(text)
     if not cleaned:
         return False, ""
 
-    # Allow optional leading filler words before checking the wake phrase.
+    # Allow optional leading filler words or soft-H greeting variants before the wake phrase.
+    leadins = _FILLER_PREFIXES + _WAKE_GREETING_LEADINS
     changed = True
     while changed and cleaned:
         changed = False
-        for filler in _FILLER_PREFIXES:
+        for filler in leadins:
             if cleaned.startswith(filler + " "):
                 cleaned = cleaned[len(filler) + 1 :].strip()
                 changed = True
@@ -111,6 +142,18 @@ def extract_wake_command(
             return True, cleaned[len(phrase) + 1 :].strip()
 
     return False, ""
+
+
+def is_stray_wake_or_greeting(
+    text: str,
+    wake_phrases: Sequence[str] = _WAKE_PREFIXES,
+) -> bool:
+    """Return True if text is only a bare greeting or repeated wake word with no command."""
+    cleaned = _clean_text(text)
+    if not cleaned or cleaned in _BARE_GREETINGS:
+        return True
+    matched, command = extract_wake_command(cleaned, wake_phrases)
+    return matched and not command
 
 
 def _normalize(text: str) -> str:
