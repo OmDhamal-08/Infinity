@@ -1,0 +1,40 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Secrets and local runtime data
+.env
+!.env.example
+*.db
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+logs/
+models/
+*.onnx
+*.wav
+
+# Node / Tauri
+node_modules/
+desktop/src-tauri/target/
+
+# OS / Editor
+.vscode/
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Agent third-party skill catalog (keep .agents/rules/ tracked)
+.agents/skills/

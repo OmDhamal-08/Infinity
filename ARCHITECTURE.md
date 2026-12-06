@@ -1,0 +1,191 @@
+# Infinity — Technical Architecture and Engineering Decisions
+
+> Last updated: 2026-12-06 (Phase 1 — Voice Accuracy & `"Hey Infinity"` Wake Mode, `CHANGE-003`)
+
+---
+
+## 1. Overall Architecture
+
+Infinity uses a modular, layered, local-first architecture that separates the desktop presentation layer, local HTTP/event bridge, assistant orchestration, voice/AI engines, desktop automation, productivity/wellness engines, and persistence.
+
+```text
+                  USER
+                    |
+          VOICE COMMAND / GUI
+                    |
+                    v
+          TAURI DESKTOP APPLICATION (Rust shell)
+                    |
+              REACT + TYPESCRIPT FRONTEND
+                    |
+          LOCAL AUTHENTICATED API (127.0.0.1 + Bearer Token + WS/SSE)
+                    |
+                    v
+              FASTAPI BACKEND (Python 3.11 sidecar)
+                    |
+           ASSISTANT ORCHESTRATOR
+                    |
+        +-----------+------------+
+        |           |            |
+        v           v            v
+    VOICE       AI ENGINE    COMMAND ROUTER
+    ENGINE      GEMINI            |
+        |           |             |
+        +-----------+-------------+
+                    |
+              TOOL REGISTRY & PERMISSION MANAGER
+                    |
+       +------------+-------------+
+       |            |             |
+       v            v             v
+   AUTOMATION   PRODUCTIVITY   WELLNESS
+     ENGINE       ENGINE       ENGINE
+       |            |             |
+       +------------+-------------+
+                    |
+             DATA ACCESS LAYER
+                    |
+            +-------+-------+
+            |               |
+            v               v
+          SQLITE         SUPABASE
+         LOCAL DB       CLOUD DB (optional)
+```
+
+### Core Architectural Boundaries
+- **Frontend holds no business logic:** React renders state and dispatches user actions; all orchestration, rules, and persistence live in Python.
+- **Rust stays thin:** Tauri/Rust handles the native desktop shell, window lifecycle, system tray, single-instance locking, autostart, and spawning the Python sidecar—not application logic.
+- **Gemini cannot execute system commands:** Gemini only proposes structured tool calls. Every call passes Pydantic schema validation, the allowlisted `ToolRegistry`, and `PermissionManager`. No arbitrary shell tool exists.
+- **Offline-first:** Local voice, automation, tasks, focus monitoring, and wellness work without internet or Supabase.
+- **Independent testability:** Modules accept injected configuration/dependencies and avoid global mutable singletons or import-time side effects.
+
+---
+
+## 2. Technology Choices and Trade-offs
+
+| Area | Selected | Why Selected | Alternatives Considered | Key Trade-offs |
+|---|---|---|---|---|
+| **Backend Language** | Python 3.11 | First-class ecosystem for local speech (`faster-whisper`, `openWakeWord`, `onnxruntime`), Win32 (`pywin32`), and Gemini SDK; ~25% faster than 3.10 with wide Windows wheels. | Python 3.10 (slower, older wheels); Rust for core logic (much higher complexity for AI/audio). | Larger packaged footprint when bundled via PyInstaller. |
+| **Config & Validation** | Pydantic v2 + `pydantic-settings` | Strict typed validation, built-in `TomlConfigSettingsSource`, env and `.env` layering. | Raw `tomllib` + `dataclasses` (manual validation and precedence). | Small runtime dependency, high reliability. |
+| **Desktop Shell** | Tauri 2 + React + TypeScript | Lightweight native WebView2 shell (~10–20 MB vs. Electron's ~150+ MB) with modern web UI tooling. | Electron (high RAM); PySide6/Qt (heavier styling effort, GPL/LGPL licensing nuances). | Requires Rust + MSVC Build Tools to build. |
+| **Local Backend Packaging** | PyInstaller `--onedir` sidecar | Avoids antivirus false positives and slow temp-extraction startup of `--onefile`. | `--onefile` (AV issues, slow boot); Nuitka (complex C compilation with ML libs). | Sidecar directory is ~300–600 MB due to `ctranslate2`/`onnxruntime`. |
+| **Local Database** | SQLite + SQLAlchemy 2 + Alembic | Zero-config embedded ACID database; reliable offline-first local storage. | JSON files (no transactions/queries); DuckDB (analytics-focused). | Requires schema migrations via Alembic. |
+| **Cloud Sync (Optional)** | Supabase PostgreSQL + Auth + RLS | Managed Postgres with Row Level Security for per-user isolation. | Firebase (NoSQL mismatch); custom hosted API (ops overhead). | Per-user RLS requires Supabase Auth sign-in; service-role key never ships in the client. |
+| **Voice Wake Activation** | Silero VAD ONNX + `faster-whisper` keyword gate (`"Hey Infinity"` / `"Infinity"`) + optional `openWakeWord` ONNX | Activates directly on `"Hey Infinity"` / `"Infinity"` with high accuracy and zero training overhead; supports both inline commands and wake-then-command follow-ups. | Porcupine (commercial key/tier); training custom `openWakeWord` CNN upfront. | Custom `hey_infinity.onnx` for ultra-low-power noisy-room wake gating is tracked in `FS-001`. |
+| **Voice Activity Detection** | Silero VAD via ONNX (`onnxruntime`) | Accurate speech endpointing while sharing `onnxruntime` already used by `openWakeWord`/`faster-whisper`. | Official `silero-vad` pip package (pulls ~1 GB PyTorch). | Requires bundling/downloading the small Silero ONNX model. |
+| **Speech-to-Text** | `faster-whisper` (`large-v3-turbo` CUDA `float16` / `base.en` CPU `int8`) | Fast CTranslate2 inference with high accent/command accuracy on CUDA and lightweight CPU fallback; in-memory float32 input with gain normalization and vocabulary prompting. | Cloud STT (privacy/cost/offline failure); OpenAI `whisper` (PyTorch dependency, slower); `small.en` (weaker accent and proper-noun accuracy). | ~1.6 GB disk / VRAM on CUDA (`large-v3-turbo`); ~150 MB on CPU fallback (`base.en`). |
+| **Text-to-Speech** | `piper-tts` behind `TextToSpeech` protocol + `pywin32` SAPI fallback | High-quality local neural voices with zero cloud calls; SAPI guarantees speech output even if Piper voice models are absent. | Cloud TTS (latency/cost); Edge-TTS (unofficial network dependency). | Maintained `piper-tts` (`OHF-Voice/piper1-gpl`) is **GPL-3.0**—acceptable for personal/portfolio use, behind a clean interface for easy replacement before any commercial distribution. |
+| **Browser/Gmail Launch** | Chrome `--profile-directory` + `mail.google.com/mail/u/N/` | Simple, reliable, zero credential handling; Playwright stays focused on UI testing. | Playwright automation (heavy, brittle for logged-in personal profiles). | Relies on user-configured profile directory names. |
+| **Frontend Animation** | `motion` (`motion/react`) | Current package name after Framer Motion rebrand. | Legacy `framer-motion` package name. | None; drop-in successor. |
+| **Browser Extension Bridge** | Chrome Native Messaging (recommended) | Authenticated by Chrome extension ID with no open localhost port required. | Localhost HTTP with one-time pairing token (extra port exposure). | Requires a small Windows registry manifest entry (decided in Phase 6). |
+
+---
+
+## 3. Validated Architectural Refinements
+
+These refinements were identified during architecture validation and apply across upcoming phases without altering finalized baseline decisions:
+
+1. **No PyTorch dependency:** Run Silero VAD on `onnxruntime` directly instead of installing `torch`.
+2. **Keyword-gated `"Hey Infinity"` wake first:** Use Silero VAD ONNX + `faster-whisper` keyword gating (`wake_word_engine = "stt"`) by default in Phase 1; custom `hey_infinity.onnx` wake-word training for `openWakeWord` is tracked in `FUTURE_SCOPE.md` (`FS-001`).
+3. **GPL-3.0 isolation for Piper:** Wrap Piper behind a `TextToSpeech` protocol with a Windows SAPI (`pywin32`) fallback.
+4. **No Playwright for Gmail shortcuts:** Launch Chrome with `--profile-directory` and account index URLs; keep Playwright for E2E UI tests.
+5. **Motion package rename:** Use `motion` (`motion/react`) in Phase 2 instead of `framer-motion`.
+6. **PyInstaller `--onedir` sidecar:** Avoid `--onefile` to prevent AV false positives and slow startup.
+7. **Hardened local API (Phase 2):** Bind strictly to `127.0.0.1` on an ephemeral port, authenticate with a per-launch bearer token passed from Tauri, validate the `Host` header (DNS-rebinding protection), and restrict CORS to the Tauri origin.
+8. **Backend-to-UI push channel (Phase 2):** Expose WebSocket or SSE events for live voice states, focus timers, and notifications.
+9. **Windows notification action buttons (Phase 2 verification):** Tauri's desktop notification plugin has limited action-button support on Windows; verify in Phase 2 and fall back to a small always-on-top Tauri nudge window or native WinRT toast if needed.
+10. **Supabase Auth prerequisite (Phase 4):** Per-user RLS requires Supabase Auth; sync is disabled until the user signs in.
+11. **Gemini free-tier privacy notice (Phase 5):** Explicitly inform users in the UI that free-tier prompts may be used by Google; never send raw activity histories.
+12. **Event-driven monitoring + idle detection (Phase 6):** Use `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` and `GetLastInputInfo` (duration since last input only, never keystrokes), plus UWP `ApplicationFrameHost.exe` child-process resolution.
+
+---
+
+## 4. Implemented: Phase 0 Foundation
+
+All components below are **Implemented and Tested** in `backend/infinity/`.
+
+### 4.1 Path Resolution (`infinity/config/paths.py`)
+- `app_config_dir()` resolves `%APPDATA%\Infinity` (fallback: `~/AppData/Roaming/Infinity`).
+- `app_data_dir()` resolves `%LOCALAPPDATA%\Infinity` (fallback: `~/AppData/Local/Infinity`).
+- `default_config_file()` returns `app_config_dir() / "config.toml"`.
+- `resolve_config_file()` returns `INFINITY_CONFIG_FILE` if set, otherwise `default_config_file()`.
+- Environment variables are read at call time (not import time), enabling clean test isolation.
+
+### 4.2 Typed Settings (`infinity/config/settings.py`)
+- `Settings(BaseSettings)` uses `env_prefix="INFINITY_"`, `env_file=".env"`, `extra="ignore"`.
+- **Source precedence (highest to lowest):**
+  1. Explicit keyword arguments (`init_settings`)
+  2. Environment variables (`env_settings`)
+  3. `.env` file (`dotenv_settings`)
+  4. TOML file (`TomlConfigSettingsSource(settings_cls, toml_file=resolve_config_file())`)
+  5. Field defaults
+- A missing `config.toml` file is silently ignored and falls back to defaults.
+- Derived properties (`resolved_data_dir`, `resolved_log_dir`, `resolved_model_dir`) compute default local paths without creating directories at import time.
+- `ensure_directories(settings)` creates directories explicitly when called by the CLI/runtime.
+
+### 4.3 Logging (`infinity/utils/logging.py`)
+- `configure_logging(settings)` configures the `"infinity"` logger (`propagate=False`) with a `RotatingFileHandler` (`infinity.log`, 5 MB max, 5 backups, UTF-8, `delay=True`) and an optional `StreamHandler` when `log_to_console=True`.
+- **Idempotency:** Handlers created by `configure_logging` are tagged with `_infinity_owned = True` and closed/removed before re-attaching on subsequent calls.
+- **Privacy invariant:** Voice transcripts and raw user content must never be logged at `INFO` level or above.
+
+### 4.4 CLI Entrypoint (`infinity/__main__.py`)
+- `argparse`-based CLI supporting `--version` and `info` (and default help when invoked with no subcommand).
+- Catches `pydantic.ValidationError` and prints field-level diagnostics to `stderr` with exit code `2`.
+
+### 4.5 Test Layout (`backend/tests/`)
+- `conftest.py` captures `REAL_MODEL_DIR` (`INFINITY_TEST_MODEL_DIR` or `%LOCALAPPDATA%\Infinity\models`) at import time, then provides an `autouse` fixture that isolates `APPDATA`, `LOCALAPPDATA`, `INFINITY_*` environment variables, and working directory (`tmp_path`) per test.
+- Pytest markers: `unit`, `integration`, `hardware` (`scripts/check.ps1` runs `-m "not hardware"`; CI runs `-m "not hardware and not integration"`).
+
+---
+
+## 5. Implemented: Phase 1 — Voice Foundation & Listening Accuracy Upgrade (`CHANGE-002`, `CHANGE-003`)
+
+All components below are **Implemented and Tested** in `backend/infinity/` (version `0.2.0`).
+
+### 5.1 Module Responsibilities
+- **Core (`infinity/core/`):**
+  - `events.py`: Thread-safe `EventBus` (`voice.state_changed`, `voice.wake_detected`, `command.received`, `command.completed`) isolating subscriber exceptions.
+  - `intents.py`: Frozen `Intent` and `CommandResult` dataclasses (`control: "pause" | "shutdown" | None`).
+  - `tool_registry.py`: Allowlisted `ToolRegistry` enforcing Pydantic parameter validation, `requires_confirmation` gating, and exception isolation. This is the exact seam where Phase 5 Gemini function calling will plug in.
+  - `command_router.py`: Deterministic normalizer (case, smart quotes, punctuation, `"Infinity"` wake prefixes, spoken fillers, politeness/time modifiers), `extract_wake_command()` keyword gate with word-boundary enforcement, and flexible regex matcher for `open_app`, `get_time`, `get_date`, `pause_listening`, `help`, `shutdown`, `empty`, and `unknown`.
+  - `assistant.py`: Transport-agnostic `Assistant.handle_text(text)` shared by voice mode, text REPL, and the future Phase 2 FastAPI server.
+  - `bootstrap.py`: Composition root (`build_assistant`, `build_voice_manager`) wiring dynamic app-registry `initial_prompt`, pre-wake preroll, PTT, and interactive callbacks while keeping `__main__.py` thin.
+- **Automation (`infinity/automation/`):**
+  - `default_apps.toml` + `app_registry.py`: Validated `AppEntry` definitions merged with optional `%APPDATA%\Infinity\apps.toml`, duplicate-alias detection, and exact + compact + unambiguous token-subset + `difflib` (`cutoff=0.75`) resolution.
+  - `app_controller.py`: Launches `exe` (`subprocess.Popen` with `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, never `shell=True`), `uri` (`os.startfile`), and `aumid` (`explorer.exe shell:AppsFolder\<AUMID>`). Launch verification waits up to `1.0 s`: `TimeoutExpired` or exit code `0` succeeds; non-zero exit succeeds if `verify="none"` (handling Windows `explorer.exe` returning exit code `1` on success) or if `psutil` finds the process running.
+- **Voice (`infinity/voice/`):**
+  - `audio.py`: `16000 Hz` / `1280` samples (`80 ms`) constants and pure-numpy `resample_int16`.
+  - `cuda_support.py`: Idempotently discovers pip-installed `site-packages/nvidia/*/bin`, calls `os.add_dll_directory`, and prepends to `PATH` so `ctranslate2` can lazily load cuBLAS/cuDNN on Windows.
+  - `model_manager.py`: Downloads and verifies openWakeWord, Silero VAD, Whisper (resolving `faster_whisper.utils._MODELS` cache folders), and Piper voice files under `%LOCALAPPDATA%\Infinity\models`.
+  - `microphone.py`: `sounddevice.InputStream` producer with bounded drop-oldest frame queue, automatic native-rate capture + 16 kHz resampling fallback, Host API + Windows default device listing, `measure_audio_levels()`, and `MicrophoneError` wrapping.
+  - `wake_word.py`: Optional `WakeWordDetector` wrapping `openWakeWord` ONNX (`hey_infinity.onnx`) with threshold (`0.5`) and `2.0 s` refractory window (used when `wake_word_engine = "openwakeword"`).
+  - `vad.py`: `SileroVad` wrapping `openwakeword.vad.VAD` (`frame_size=640`, evenly dividing `1280`) + deterministic frame-counted `SpeechEndpointer` (`threshold=0.45`, `160 ms` speech start = 2 frames, `1000 ms` silence end = 13 frames, `5.0 s` no-speech timeout, `15.0 s` max utterance, `seed_preroll()` pre-wake handoff, trailing silence trimmed to `160 ms`).
+  - `speech_to_text.py`: `SpeechToText` wrapping `faster-whisper` (`large-v3-turbo`/`float16` on CUDA or `base.en`/`int8` on CPU when `"auto"`), with `normalize_audio_for_stt()`, dynamic `initial_prompt`, configurable confidence thresholds (`-1.2` / `0.75`), and warm-up verification with automatic CPU fallback.
+  - `text_to_speech.py`: `PiperTTS` (`piper_tts`) wrapped in permanent-failover `FallbackTTS` with Windows `SapiTTS` (`pywin32`).
+  - `chime.py`: Non-blocking `880 Hz`, `120 ms` Hanning-windowed wake chime (toggleable via `wake_chime_enabled`).
+  - `voice_manager.py`: Worker-thread state machine supporting default Silero VAD + STT `"Hey Infinity"` keyword wake mode (inline execution or chime + follow-up capture), optional `openWakeWord` ONNX mode with rolling pre-wake preroll handoff, Push-to-Talk (`trigger_listen()`), interactive callbacks, self-trigger suppression, and exponential microphone reconnect backoff (`1 s` to `30 s`).
+
+### 5.2 Voice State Machine & Self-Trigger Suppression
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE
+  IDLE --> CAPTURING: wake word detected (+ chime + endpointer.reset)
+  CAPTURING --> IDLE: NO_SPEECH_TIMEOUT (5 s)
+  CAPTURING --> TRANSCRIBING: SPEECH_ENDED (700 ms silence) / MAX_LENGTH (15 s)
+  TRANSCRIBING --> SPEAKING: low confidence ("Sorry, I didn't catch that.")
+  TRANSCRIBING --> PROCESSING: confident transcript
+  PROCESSING --> SPEAKING: Assistant CommandResult
+  SPEAKING --> IDLE: playback done -> mic.clear() + wake.reset()
+  SPEAKING --> PAUSED: control == "pause"
+  SPEAKING --> STOPPED: control == "shutdown"
+  PAUSED --> IDLE: resume() -> mic.clear() + wake.reset()
+```
+
+- **Self-trigger suppression:** While in `SPEAKING`, incoming frames are not routed to the wake detector. Immediately after `tts.speak()` finishes (in a `finally` block), `VoiceManager` flushes all buffered frames via `mic.clear()` and resets wake-word state via `wake.reset()`.
+- **Privacy logging invariant:** `Assistant.handle_text()` and `VoiceManager.run_once()` log user transcripts strictly at `DEBUG` level, never at `INFO` or above.
+
+### 5.3 Measured Phase 1 Performance (16 GB RAM, 8 GB NVIDIA GPU, `CHANGE-003`)
+- Idle detector inference (60 s simulated audio, Silero VAD ONNX): well under **5%** of 1 CPU core.
+- STT active device: **`cuda` (`large-v3-turbo`, `float16`)**, median transcription latency **~445 ms** (5 runs on a ~2.9 s utterance).
+- Process RSS with Silero VAD + Piper + CUDA `large-v3-turbo` loaded: **~1 GB** (`INFINITY_VOICE__STT_DEVICE=cpu` available for lower-RAM CPU-only `base.en` operation).

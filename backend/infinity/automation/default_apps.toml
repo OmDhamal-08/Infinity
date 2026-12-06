@@ -1,0 +1,65 @@
+# Default Windows application registry for Infinity.
+# Users can override or extend entries in %APPDATA%\Infinity\apps.toml.
+
+[[apps]]
+name = "Notepad"
+aliases = ["notepad"]
+category = "neutral"
+launch_type = "exe"
+target = "notepad.exe"
+automation_allowed = true
+verify = "process"
+
+[[apps]]
+name = "Calculator"
+aliases = ["calc", "calculator"]
+category = "neutral"
+launch_type = "exe"
+target = "calc.exe"
+automation_allowed = true
+verify = "process"
+
+[[apps]]
+name = "File Explorer"
+aliases = ["explorer", "files", "file explorer"]
+category = "neutral"
+launch_type = "exe"
+target = "explorer.exe"
+automation_allowed = true
+verify = "none"
+
+[[apps]]
+name = "Settings"
+aliases = ["settings", "windows settings"]
+category = "neutral"
+launch_type = "uri"
+target = "ms-settings:"
+automation_allowed = true
+verify = "none"
+
+[[apps]]
+name = "VS Code"
+aliases = ["vs code", "vscode", "code", "visual studio code"]
+category = "productive"
+launch_type = "exe"
+target = "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe"
+automation_allowed = true
+verify = "process"
+
+[[apps]]
+name = "Chrome"
+aliases = ["chrome", "google chrome", "browser"]
+category = "productive"
+launch_type = "exe"
+target = "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"
+automation_allowed = true
+verify = "process"
+
+[[apps]]
+name = "Edge"
+aliases = ["edge", "microsoft edge"]
+category = "productive"
+launch_type = "exe"
+target = "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"
+automation_allowed = true
+verify = "process"
