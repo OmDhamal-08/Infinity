@@ -111,3 +111,31 @@ All notable project changes are recorded here in chronological order with a uniq
   - `pytest` real-model integration round-trip (`"Hey Infinity, open notepad"` via Piper -> Silero VAD -> `faster-whisper large-v3-turbo` CUDA -> `CommandRouter`): **1 passed** in 11.28 s
   - Repository audit: **0** legacy name references across all tracked files
 - **Current Status:** Completed
+
+---
+
+## CHANGE-004 — Wake-Phrase Tolerance, Two-Step Polish & Natural Phrasings
+
+- **Date:** 2026-12-06
+- **Feature / Modification:** Improved live `"Hey Infinity"` wake detection for soft-H Whisper transcriptions (`"A Infinity"` / `"Ay Infinity"` / `"Eh Infinity"` / `"Oh Infinity"`), sped up two-step wake response (`silence_end_ms` `1000 ms -> 750 ms`), kept `VoiceManager` listening on stray greetings/repeated wake words during follow-up capture, and expanded natural/Indian-English time and date phrasings.
+- **Reason for Change:** Live `--verbose` voice testing showed `large-v3-turbo` transcribing cleanly (`logprob -0.19` to `-0.45`), while soft-H `"A Infinity."` missed wake detection, the ~1.5 s two-step pause caused stray `"Hey."` errors, and natural phrasings like `"Can you tell the time?"` and `"What time it is?"` fell through `_TIME_RE`.
+- **Files Created:** None
+- **Files Modified:**
+  - `backend/infinity/config/settings.py` (added soft-H wake phrase variants; reduced default `silence_end_ms` from `1000` to `750`)
+  - `backend/infinity/voice/vad.py` (aligned `SpeechEndpointer` default `silence_end_ms` to `750`)
+  - `backend/infinity/core/command_router.py` (added soft-H greeting lead-ins to `extract_wake_command()`, added `is_stray_wake_or_greeting()`, and broadened `_TIME_RE` and `_DATE_RE` for `"tell the time"`, `"what time it is"`, `"what date/day it is"`)
+  - `backend/infinity/voice/voice_manager.py` (added soft-H wake phrase defaults; kept `VoiceState.CAPTURING` active when a stray greeting or repeated wake-only phrase is heard after wake-up)
+  - `backend/tests/unit/test_command_router.py`, `backend/tests/unit/test_voice_manager.py`
+  - `CHANGELOG.md`, `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - `extract_wake_command()` now strips leading soft-H greeting variants (`"a"`, `"ay"`, `"eh"`, `"oh"`) before checking wake phrases while preserving word boundaries so unrelated phrases like `"a car parked outside"` never false-trigger.
+  - `VoiceManager` checks `is_stray_wake_or_greeting()` while in `CAPTURING` so an accidental `"Hey."` or repeated `"A Infinity."` right after wake-up keeps listening instead of replying `"Sorry, I can't do that yet."`.
+  - `_TIME_RE` and `_DATE_RE` now recognize `"Can you tell the time?"`, `"What time it is?"`, `"Can you tell the date?"`, and `"What day/date it is?"`.
+- **Tests Performed:**
+  - `ruff check .`, `ruff format --check .`, `pyright`, and `pytest -m "not hardware and not integration" --cov=infinity`
+- **Test Results:**
+  - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (52 files formatted)
+  - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
+  - `pytest` unit suite: **117 passed** in 8.99 s (**94% coverage** across `infinity`; `command_router.py`, `vad.py`, and `settings.py` at 100%)
+- **Current Status:** Completed (ready for user live-voice re-test)

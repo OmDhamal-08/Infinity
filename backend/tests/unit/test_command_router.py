@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from infinity.core.command_router import CommandRouter, extract_wake_command
+from infinity.core.command_router import (
+    CommandRouter,
+    extract_wake_command,
+    is_stray_wake_or_greeting,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -27,16 +31,22 @@ pytestmark = pytest.mark.unit
         ("hey infinity bring up vs code please", "open_app", {"app": "vs code"}),
         ("switch to calculator", "open_app", {"app": "calculator"}),
         ("what time is it", "get_time", {}),
+        ("What time it is?", "get_time", {}),
+        ("Can you tell the time?", "get_time", {}),
         ("what is the current time right now", "get_time", {}),
         ("tell me what time it is", "get_time", {}),
         ("What's the time?", "get_time", {}),
         ("What\u2019s the time please", "get_time", {}),
         ("Hey Infinity, tell me the time.", "get_time", {}),
+        ("A Infinity, what time it is?", "get_time", {}),
         ("current time", "get_time", {}),
         ("time", "get_time", {}),
         ("what is the date", "get_date", {}),
         ("what is the date today", "get_date", {}),
         ("what day is today", "get_date", {}),
+        ("what day it is", "get_date", {}),
+        ("what date it is", "get_date", {}),
+        ("can you tell the date", "get_date", {}),
         ("What's today's date?", "get_date", {}),
         ("what day is it", "get_date", {}),
         ("what is today", "get_date", {}),
@@ -78,8 +88,12 @@ def test_command_router_phrasings(
         ("Infinity, what time is it?", True, "what time is it"),
         ("Um, hey Infinity, open Chrome", True, "open chrome"),
         ("Hey Infinity.", True, ""),
+        ("A Infinity.", True, ""),
+        ("A infinity, can you tell the time?", True, "can you tell the time"),
+        ("Eh Infinity, open Chrome", True, "open chrome"),
         ("Infinity!", True, ""),
         ("open Notepad", False, ""),
+        ("a car parked outside", False, ""),
         ("Infinities are mathematical concepts", False, ""),
         ("   ", False, ""),
     ],
@@ -92,3 +106,11 @@ def test_extract_wake_command(
     matched, command = extract_wake_command(utterance)
     assert matched is expected_matched
     assert command == expected_command
+
+
+def test_is_stray_wake_or_greeting() -> None:
+    assert is_stray_wake_or_greeting("Hey.") is True
+    assert is_stray_wake_or_greeting("A Infinity.") is True
+    assert is_stray_wake_or_greeting("Hey Infinity") is True
+    assert is_stray_wake_or_greeting("what time it is") is False
+    assert is_stray_wake_or_greeting("Hey Infinity, open Chrome") is False

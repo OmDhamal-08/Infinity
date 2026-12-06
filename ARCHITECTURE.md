@@ -1,6 +1,6 @@
 # Infinity — Technical Architecture and Engineering Decisions
 
-> Last updated: 2026-12-06 (Phase 1 — Voice Accuracy & `"Hey Infinity"` Wake Mode, `CHANGE-003`)
+> Last updated: 2026-12-06 (Phase 1 — Wake-Phrase Tolerance & Phrasing Polish, `CHANGE-004`)
 
 ---
 
@@ -138,7 +138,7 @@ All components below are **Implemented and Tested** in `backend/infinity/`.
 
 ---
 
-## 5. Implemented: Phase 1 — Voice Foundation & Listening Accuracy Upgrade (`CHANGE-002`, `CHANGE-003`)
+## 5. Implemented: Phase 1 — Voice Foundation & Listening Accuracy Upgrade (`CHANGE-002`, `CHANGE-003`, `CHANGE-004`)
 
 All components below are **Implemented and Tested** in `backend/infinity/` (version `0.2.0`).
 
@@ -159,7 +159,7 @@ All components below are **Implemented and Tested** in `backend/infinity/` (vers
   - `model_manager.py`: Downloads and verifies openWakeWord, Silero VAD, Whisper (resolving `faster_whisper.utils._MODELS` cache folders), and Piper voice files under `%LOCALAPPDATA%\Infinity\models`.
   - `microphone.py`: `sounddevice.InputStream` producer with bounded drop-oldest frame queue, automatic native-rate capture + 16 kHz resampling fallback, Host API + Windows default device listing, `measure_audio_levels()`, and `MicrophoneError` wrapping.
   - `wake_word.py`: Optional `WakeWordDetector` wrapping `openWakeWord` ONNX (`hey_infinity.onnx`) with threshold (`0.5`) and `2.0 s` refractory window (used when `wake_word_engine = "openwakeword"`).
-  - `vad.py`: `SileroVad` wrapping `openwakeword.vad.VAD` (`frame_size=640`, evenly dividing `1280`) + deterministic frame-counted `SpeechEndpointer` (`threshold=0.45`, `160 ms` speech start = 2 frames, `1000 ms` silence end = 13 frames, `5.0 s` no-speech timeout, `15.0 s` max utterance, `seed_preroll()` pre-wake handoff, trailing silence trimmed to `160 ms`).
+  - `vad.py`: `SileroVad` wrapping `openwakeword.vad.VAD` (`frame_size=640`, evenly dividing `1280`) + deterministic frame-counted `SpeechEndpointer` (`threshold=0.45`, `160 ms` speech start = 2 frames, `750 ms` silence end = 10 frames, `5.0 s` no-speech timeout, `15.0 s` max utterance, `seed_preroll()` pre-wake handoff, trailing silence trimmed to `160 ms`).
   - `speech_to_text.py`: `SpeechToText` wrapping `faster-whisper` (`large-v3-turbo`/`float16` on CUDA or `base.en`/`int8` on CPU when `"auto"`), with `normalize_audio_for_stt()`, dynamic `initial_prompt`, configurable confidence thresholds (`-1.2` / `0.75`), and warm-up verification with automatic CPU fallback.
   - `text_to_speech.py`: `PiperTTS` (`piper_tts`) wrapped in permanent-failover `FallbackTTS` with Windows `SapiTTS` (`pywin32`).
   - `chime.py`: Non-blocking `880 Hz`, `120 ms` Hanning-windowed wake chime (toggleable via `wake_chime_enabled`).
@@ -172,7 +172,7 @@ stateDiagram-v2
   [*] --> IDLE
   IDLE --> CAPTURING: wake word detected (+ chime + endpointer.reset)
   CAPTURING --> IDLE: NO_SPEECH_TIMEOUT (5 s)
-  CAPTURING --> TRANSCRIBING: SPEECH_ENDED (700 ms silence) / MAX_LENGTH (15 s)
+  CAPTURING --> TRANSCRIBING: SPEECH_ENDED (750 ms silence) / MAX_LENGTH (15 s)
   TRANSCRIBING --> SPEAKING: low confidence ("Sorry, I didn't catch that.")
   TRANSCRIBING --> PROCESSING: confident transcript
   PROCESSING --> SPEAKING: Assistant CommandResult
