@@ -1,0 +1,524 @@
+import { Bell, Download, Mic, RefreshCw, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Switch } from "@/components/ui/Switch";
+import { sendOsNotification, showNudge } from "@/lib/tauri";
+import { useAppStore } from "@/stores/appStore";
+
+type SettingsTab = "voice" | "desktop" | "diagnostics";
+
+export function SettingsPage() {
+  const {
+    settings,
+    status,
+    devices,
+    autostartEnabled,
+    lastNudgeAction,
+    micTestBusy,
+    micTestResult,
+    micTestError,
+    modelsDownloading,
+    saveSettings,
+    toggleAutostart,
+    refreshDevices,
+    runMicTest,
+    downloadModels,
+  } = useAppStore();
+
+  const [tab, setTab] = useState<SettingsTab>("voice");
+  const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+
+  if (!settings) {
+    return (
+      <div className="py-12 text-center text-sm text-[var(--text-muted)]">
+        Loading configuration...
+      </div>
+    );
+  }
+
+  const handleTestOsNotification = async () => {
+    try {
+      await sendOsNotification(
+        "Infinity",
+        "Native Windows notifications are active.",
+      );
+      setNotifFeedback("Sent Windows native notification.");
+    } catch (err) {
+      setNotifFeedback(
+        err instanceof Error ? err.message : "Failed to send OS notification.",
+      );
+    }
+  };
+
+  const handleTestInteractiveNudge = async () => {
+    try {
+      await showNudge({
+        id: `test-nudge-${Date.now()}`,
+        title: "Balanced Focus Check-In",
+        body: "Interactive action buttons verified via Infinity's lightweight nudge window.",
+        actions: [
+          { id: "start_focus", label: "Start Focus", primary: true },
+          { id: "remind_15m", label: "Remind 15m" },
+          { id: "intentional", label: "Intentional" },
+        ],
+      });
+      setNotifFeedback("Displayed interactive nudge window (bottom-right).");
+    } catch (err) {
+      setNotifFeedback(
+        err instanceof Error ? err.message : "Failed to open interactive nudge.",
+      );
+    }
+  };
+
+  const deviceValue =
+    settings.voice.input_device === null ? "" : String(settings.voice.input_device);
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-5">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+          Settings
+        </h1>
+        <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+          Changes persist atomically to your local{" "}
+          <code className="font-mono text-xs">config.toml</code>.
+        </p>
+      </div>
+
+      {/* Tab selector */}
+      <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+        {(
+          [
+            ["voice", "Voice & Audio"],
+            ["desktop", "Desktop & Notifications"],
+            ["diagnostics", "Models & Diagnostics"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`rounded px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              tab === id
+                ? "bg-[var(--accent)] text-white"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "voice" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Microphone & Calibration</CardTitle>
+              <Button size="sm" variant="ghost" onClick={() => void refreshDevices()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh devices
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Input Microphone
+                  </span>
+                  <select
+                    value={deviceValue}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const parsed = raw === "" ? null : /^\d+$/.test(raw) ? Number(raw) : raw;
+                      void saveSettings({ voice: { input_device: parsed } });
+                    }}
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="">Windows default microphone</option>
+                    {devices.map((dev) => (
+                      <option key={dev.index} value={String(dev.index)}>
+                        {dev.is_default ? "* " : ""}[{dev.index}] {dev.name} ({dev.host_api})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="flex items-end">
+                  <Button
+                    variant="secondary"
+                    disabled={micTestBusy}
+                    onClick={() => void runMicTest(settings.voice.input_device, 3.0)}
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    {micTestBusy ? "Recording 3s sample..." : "Run 3s Mic & STT Test"}
+                  </Button>
+                </div>
+              </div>
+
+              {micTestError && (
+                <div className="rounded-md border border-[var(--status-error)]/40 bg-[var(--status-error)]/10 px-3 py-2 text-xs text-[var(--status-error)]">
+                  {micTestError}
+                </div>
+              )}
+
+              {micTestResult && (
+                <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      Heard: &ldquo;{micTestResult.transcript || "(no speech detected)"}&rdquo;
+                    </span>
+                    <Badge tone={micTestResult.is_low_confidence ? "warn" : "ok"}>
+                      {micTestResult.is_low_confidence ? "Low confidence" : "Accepted"}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-[var(--text-secondary)] md:grid-cols-4">
+                    <div>RMS: {micTestResult.rms_dbfs} dBFS</div>
+                    <div>Peak: {micTestResult.peak_dbfs} dBFS</div>
+                    <div>
+                      VAD: {micTestResult.speech_frames}/{micTestResult.total_frames} frames
+                    </div>
+                    <div>
+                      STT: {micTestResult.stt_model} ({micTestResult.stt_device})
+                    </div>
+                  </div>
+                  {micTestResult.warning && (
+                    <div className="text-[var(--status-warn)]">{micTestResult.warning}</div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Speech Pipeline Preferences</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Wake Engine
+                  </span>
+                  <select
+                    value={settings.voice.wake_word_engine}
+                    onChange={(e) =>
+                      void saveSettings({
+                        voice: { wake_word_engine: e.target.value as "stt" | "openwakeword" },
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="stt">STT Keyword Gate (&ldquo;Hey Infinity&rdquo;)</option>
+                    <option value="openwakeword">openWakeWord ONNX (custom model)</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    STT Compute Device
+                  </span>
+                  <select
+                    value={settings.voice.stt_device}
+                    onChange={(e) =>
+                      void saveSettings({
+                        voice: { stt_device: e.target.value as "auto" | "cuda" | "cpu" },
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="auto">Auto (CUDA GPU or CPU fallback)</option>
+                    <option value="cuda">NVIDIA CUDA (large-v3-turbo)</option>
+                    <option value="cpu">CPU only (base.en, low RAM)</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Text-to-Speech
+                  </span>
+                  <select
+                    value={settings.voice.tts_engine}
+                    onChange={(e) =>
+                      void saveSettings({
+                        voice: { tts_engine: e.target.value as "piper" | "sapi" },
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="piper">Piper Neural Voice</option>
+                    <option value="sapi">Windows SAPI (fallback)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      VAD Sensitivity Threshold
+                    </span>
+                    <span className="font-mono text-[var(--text-muted)]">
+                      {settings.voice.vad_threshold.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={0.85}
+                    step={0.05}
+                    value={settings.voice.vad_threshold}
+                    onChange={(e) =>
+                      void saveSettings({ voice: { vad_threshold: Number(e.target.value) } })
+                    }
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </label>
+
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      Silence End Delay
+                    </span>
+                    <span className="font-mono text-[var(--text-muted)]">
+                      {settings.voice.silence_end_ms} ms
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={400}
+                    max={1600}
+                    step={50}
+                    value={settings.voice.silence_end_ms}
+                    onChange={(e) =>
+                      void saveSettings({ voice: { silence_end_ms: Number(e.target.value) } })
+                    }
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Wake acknowledgement chime
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Play a short tone when wake phrase is heard without an inline command.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.voice.wake_chime_enabled}
+                  onChange={(checked) => void saveSettings({ voice: { wake_chime_enabled: checked } })}
+                  label="Wake acknowledgement chime"
+                />
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Audio gain normalization
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Gently level quiet laptop microphone recordings before transcription.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.voice.audio_normalize}
+                  onChange={(checked) => void saveSettings({ voice: { audio_normalize: checked } })}
+                  label="Audio gain normalization"
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === "desktop" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Appearance & Startup Behavior</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">Theme</div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Choose solid dark, solid light, or follow Windows theme.
+                  </div>
+                </div>
+                <select
+                  value={settings.desktop.theme}
+                  onChange={(e) =>
+                    void saveSettings({
+                      desktop: { theme: e.target.value as "dark" | "light" | "system" },
+                    })
+                  }
+                  className="h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)]"
+                >
+                  <option value="dark">Dark (Default)</option>
+                  <option value="light">Light</option>
+                  <option value="system">System</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Auto-start voice on launch
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Off by default (Standby) so desktop startup remains fast and low-memory.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.desktop.auto_start_voice}
+                  onChange={(checked) =>
+                    void saveSettings({ desktop: { auto_start_voice: checked } })
+                  }
+                  label="Auto-start voice on launch"
+                />
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Minimize to system tray on close
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Keep Infinity running quietly in the Windows tray when closing the window.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.desktop.minimize_to_tray}
+                  onChange={(checked) =>
+                    void saveSettings({ desktop: { minimize_to_tray: checked } })
+                  }
+                  label="Minimize to system tray on close"
+                />
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Start Infinity with Windows
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Register Infinity in your Windows user startup entries.
+                  </div>
+                </div>
+                <Switch
+                  checked={autostartEnabled}
+                  onChange={(checked) => void toggleAutostart(checked)}
+                  label="Start Infinity with Windows"
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Windows Notifications & Interactive Nudge Verification</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Standard alerts use native Windows notifications. Interactive focus nudges with
+                action buttons use Infinity&rsquo;s lightweight always-on-top nudge window.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={() => void handleTestOsNotification()}>
+                  <Bell className="h-3.5 w-3.5" />
+                  Test OS Notification
+                </Button>
+                <Button variant="primary" onClick={() => void handleTestInteractiveNudge()}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Test Interactive Nudge
+                </Button>
+              </div>
+              {notifFeedback && (
+                <div className="text-xs text-[var(--text-secondary)]">{notifFeedback}</div>
+              )}
+              {lastNudgeAction && (
+                <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs">
+                  Last nudge action received:{" "}
+                  <span className="font-mono font-medium">{lastNudgeAction.actionId}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === "diagnostics" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Local Voice Models</CardTitle>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={modelsDownloading}
+                onClick={() => void downloadModels()}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {modelsDownloading ? "Downloading..." : "Download Missing Models"}
+              </Button>
+            </CardHeader>
+            <CardContent className="divide-y divide-[var(--border-subtle)] p-0">
+              {Object.entries(status?.models ?? {}).map(([name, ready]) => (
+                <div key={name} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                  <span className="font-mono text-[var(--text-primary)]">{name}</span>
+                  <Badge tone={ready ? "ok" : "warn"}>{ready ? "Installed" : "Missing"}</Badge>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Runtime & Paths</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--text-secondary)]">Log level</span>
+                <select
+                  value={settings.log_level}
+                  onChange={(e) =>
+                    void saveSettings({
+                      log_level: e.target.value as "DEBUG" | "INFO" | "WARNING" | "ERROR",
+                    })
+                  }
+                  className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--text-primary)]"
+                >
+                  <option value="DEBUG">DEBUG</option>
+                  <option value="INFO">INFO</option>
+                  <option value="WARNING">WARNING</option>
+                  <option value="ERROR">ERROR</option>
+                </select>
+              </div>
+              {[
+                ["Config file", status?.config_file],
+                ["Apps registry", status?.apps_file],
+                ["Data directory", status?.data_dir],
+                ["Logs directory", status?.log_dir],
+                ["Models directory", status?.model_dir],
+              ].map(([label, path]) => (
+                <div
+                  key={label}
+                  className="flex flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-2"
+                >
+                  <span className="text-[var(--text-secondary)]">{label}</span>
+                  <span className="break-all font-mono text-[11px] text-[var(--text-muted)]">
+                    {path ?? "—"}
+                  </span>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

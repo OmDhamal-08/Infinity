@@ -71,6 +71,10 @@ class AppRegistry:
         """Return sorted display names of registered applications."""
         return sorted(entry.name for entry in self._by_name.values())
 
+    def entries(self) -> list[AppEntry]:
+        """Return all registered application entries sorted by display name."""
+        return sorted(self._by_name.values(), key=lambda entry: entry.name.lower())
+
     def resolve(self, spoken: str) -> AppEntry | None:
         """Resolve a spoken or typed application name via exact, compact, token, or fuzzy match."""
         key = _normalize_key(spoken)

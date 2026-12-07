@@ -4,17 +4,18 @@ Infinity is a local-first Windows desktop personal assistant combining voice con
 
 ## Current Status
 
-**Phase 1 — Voice Foundation & Listening Accuracy** (implemented and verified on `main`, `CHANGE-001`–`CHANGE-003`).
+**Phase 2 — Desktop Application (Tauri 2 + React + FastAPI Sidecar)** (implemented and verified on `feature/phase2-desktop-app`, `CHANGE-001`–`CHANGE-005`).
 
-Implemented: backend configuration, rotating logging, local voice pipeline (`"Hey Infinity"` / `"Infinity"` Silero VAD + `faster-whisper` keyword-gated wake mode with optional custom `openWakeWord` ONNX support and `--ptt` Push-to-Talk, NVIDIA CUDA `large-v3-turbo` auto-detection + CPU `base.en` fallback, Piper TTS with Windows SAPI fallback), deterministic offline command router, allowlisted `ToolRegistry`, TOML application registry (`default_apps.toml` + user `apps.toml`), verified Win32 app launcher, CLI (`info`, `devices`, `models`, `text`, `voice`, `mic-test`), unit & integration tests, and voice benchmark script. Desktop UI, advanced automation workflows, task management, Gemini AI, activity monitoring, focus manager, and wellness modules are planned for Phases 2–10.
+Implemented: backend configuration & atomic TOML persistence, rotating logging, local voice pipeline (`"Hey Infinity"` / `"Infinity"` Silero VAD + `faster-whisper` keyword-gated wake mode with optional custom `openWakeWord` ONNX support and `--ptt` Push-to-Talk, NVIDIA CUDA `large-v3-turbo` auto-detection + CPU `base.en` fallback, Piper TTS with Windows SAPI fallback), deterministic offline command router, allowlisted `ToolRegistry`, TOML application registry (`default_apps.toml` + user `apps.toml`), verified Win32 app launcher, authenticated local FastAPI + WebSocket server (`127.0.0.1` ephemeral port + per-launch bearer token + `Host` header & CORS guards), Tauri 2 + React + TypeScript desktop app (Standby-first launch, system tray, single-instance, autostart, Home/Voice/Settings UI, interactive microphone calibration, and Windows interactive nudge window), PyInstaller `--onedir` sidecar build, and automated backend/frontend/Rust/E2E tests. Advanced automation workflows, task management, Gemini AI, activity monitoring, focus manager, and wellness modules are planned for Phases 3–10.
 
 ## Prerequisites
 
 - **Windows 10 / 11** (64-bit)
 - **Python 3.11** (required for the backend virtual environment)
+- **Node.js 22+ & npm** (for the React + TypeScript desktop UI)
+- **Rust (rustup, stable MSVC) + Visual Studio Build Tools (C++) + WebView2** (for the Tauri 2 desktop shell; supports custom install roots such as `D:\DevTools\Rust` and `D:\DevTools\VSBuildTools`)
 - **Git**
 - **Optional NVIDIA GPU acceleration:** Install with `.\scripts\setup.ps1 -Gpu` to include pip-bundled `nvidia-cublas-cu12` and `nvidia-cudnn-cu12` wheels (no system CUDA Toolkit required; automatically falls back to CPU if unavailable)
-- **Rust (rustup, stable MSVC) + Visual Studio Build Tools (C++) + WebView2** — required starting in Phase 2 for the Tauri desktop application
 
 ## Quick Start
 
@@ -24,7 +25,19 @@ Implemented: backend configuration, rotating logging, local voice pipeline (`"He
    .\scripts\setup.ps1 -Gpu   # omit -Gpu for CPU-only laptops; add -SkipModels to skip downloads
    ```
 
-2. Run CLI checks, text REPL, or live voice mode:
+2. Install desktop UI dependencies:
+
+   ```powershell
+   cd desktop; npm install; cd ..
+   ```
+
+3. Launch the Tauri 2 desktop app in development mode (spawns the local FastAPI sidecar automatically):
+
+   ```powershell
+   .\scripts\dev_desktop.ps1
+   ```
+
+4. Or run CLI commands directly:
 
    ```powershell
    .\scripts\run_dev.ps1 info
@@ -33,7 +46,13 @@ Implemented: backend configuration, rotating logging, local voice pipeline (`"He
    .\scripts\run_dev.ps1 voice
    ```
 
-3. Run all quality checks (Ruff lint/format, Pyright type checking, Pytest with coverage):
+5. Build the PyInstaller `--onedir` production sidecar bundle:
+
+   ```powershell
+   .\scripts\build_sidecar.ps1
+   ```
+
+6. Run all quality checks (Ruff, Pyright, Pytest, TypeScript, Vitest, Vite build, Cargo test, Clippy):
 
    ```powershell
    .\scripts\check.ps1

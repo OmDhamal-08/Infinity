@@ -55,6 +55,15 @@ class VoiceSettings(BaseModel):
     piper_voice: str = "en_GB-alan-medium"
 
 
+class DesktopSettings(BaseModel):
+    """Preferences for the Tauri desktop application shell and UI."""
+
+    theme: Literal["dark", "light", "system"] = "dark"
+    auto_start_voice: bool = False
+    minimize_to_tray: bool = True
+    notifications_enabled: bool = True
+
+
 class Settings(BaseSettings):
     """Runtime settings for the Infinity backend."""
 
@@ -74,6 +83,7 @@ class Settings(BaseSettings):
     model_dir: Path | None = None
     apps_file: Path | None = None
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
+    desktop: DesktopSettings = Field(default_factory=DesktopSettings)
 
     @property
     def resolved_data_dir(self) -> Path:

@@ -1,0 +1,86 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+
+:root {
+  --bg-canvas: #f5f6f8;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eceff3;
+  --bg-subtle: #e4e8ef;
+  --border-subtle: #d9dee7;
+  --border-strong: #c3cbd8;
+  --text-primary: #17191e;
+  --text-secondary: #5a6270;
+  --text-muted: #7a8291;
+  --accent: #3f6ba8;
+  --accent-hover: #355c92;
+  --accent-foreground: #ffffff;
+  --status-ok: #3c8259;
+  --status-warn: #b07d2b;
+  --status-error: #b84848;
+  --status-idle: #6b7485;
+  color-scheme: light;
+}
+
+.dark {
+  --bg-canvas: #141518;
+  --bg-surface: #1b1d22;
+  --bg-elevated: #23262d;
+  --bg-subtle: #2a2e37;
+  --border-subtle: #2d313b;
+  --border-strong: #3b404d;
+  --text-primary: #eceef2;
+  --text-secondary: #9aa1b0;
+  --text-muted: #737b8b;
+  --accent: #4a78b8;
+  --accent-hover: #5886c6;
+  --accent-foreground: #ffffff;
+  --status-ok: #4e9a6f;
+  --status-warn: #c8943e;
+  --status-error: #c45757;
+  --status-idle: #7c8596;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: "IBM Plex Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Custom restrained desktop scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}

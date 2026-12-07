@@ -1,7 +1,7 @@
 # Infinity — Project Explanation
 
 > **Canonical Project Knowledge Document**
-> Last updated: 2026-12-06 (Phase 1 — Wake-Phrase Tolerance & Phrasing Polish, `CHANGE-004`)
+> Last updated: 2026-12-07 (Phase 2 — Desktop Application: Tauri 2 + React + FastAPI Sidecar, `CHANGE-005`)
 >
 > **Naming:** The project is named **Infinity** (Python package `infinity`, CLI `infinity`, env prefix `INFINITY_`, local data under `%LOCALAPPDATA%\Infinity`, wake phrases `"Hey Infinity"` / `"Infinity"`). Training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in [FUTURE_SCOPE.md](FUTURE_SCOPE.md) (`FS-001`).
 
@@ -46,13 +46,13 @@ Implementation statuses are strictly distinguished: **Planned**, **In Developmen
 
 | Feature | Purpose & User Interaction | Modules Involved | Current Status |
 |---|---|---|---|
-| **Backend Configuration & Path Resolution** | Loads typed runtime settings (including nested `[voice]` settings) with deterministic precedence (`init > env > .env > config.toml > defaults`) and resolves Windows `%APPDATA%\Infinity` and `%LOCALAPPDATA%\Infinity` paths. | `backend/infinity/config/paths.py`, `backend/infinity/config/settings.py` | **Implemented & Tested** (Phases 0–1) |
+| **Backend Configuration & Path Resolution** | Loads typed runtime settings (including nested `[voice]` and `[desktop]` sections) with deterministic precedence (`init > env > .env > config.toml > defaults`), atomic TOML config persistence (`writer.py`), and Windows `%APPDATA%\Infinity` / `%LOCALAPPDATA%\Infinity` path resolution. | `backend/infinity/config/paths.py`, `backend/infinity/config/settings.py`, `backend/infinity/config/writer.py` | **Implemented & Tested** (Phases 0–2) |
 | **Structured Rotating Logging** | Configures idempotent rotating file logging (`infinity.log`, 5 MB x 5) and optional console output while enforcing privacy (no transcripts at INFO). | `backend/infinity/utils/logging.py` | **Implemented & Tested** (Phase 0) |
-| **Backend CLI Entrypoint** | Provides `python -m infinity info`, `devices`, `models status|download`, `text [--speak]`, `voice [--device] [--verbose] [--ptt]`, `mic-test [--device] [--seconds]`, and `--version`. | `backend/infinity/__main__.py` | **Implemented & Tested** (Phases 0–1) |
+| **Backend CLI Entrypoint** | Provides `python -m infinity info`, `devices`, `models status|download`, `text [--speak]`, `voice [--device] [--verbose] [--ptt]`, `mic-test [--device] [--seconds]`, `serve [--host] [--port] [--token-stdin] [--no-console-log]`, and `--version`. | `backend/infinity/__main__.py` | **Implemented & Tested** (Phases 0–2) |
 | **Voice Assistant Pipeline** | Local `"Hey Infinity"` / `"Infinity"` wake activation via Silero VAD ONNX + `faster-whisper` keyword gating (`wake_word_engine = "stt"`, supporting inline commands and wake-then-command follow-ups), optional custom `openWakeWord` ONNX support (`hey_infinity.onnx`) with rolling `480 ms` pre-wake preroll, Push-to-Talk (`--ptt`), native-rate mic resampling fallback, Silero VAD ONNX endpointing with trailing-silence trimming, `faster-whisper` STT (NVIDIA CUDA `large-v3-turbo` `float16` auto-detect + CPU `base.en` `int8` fallback, gain normalization, dynamic vocabulary `initial_prompt`), Piper neural TTS (with Windows SAPI fallback), wake chime, and self-trigger suppression. | `backend/infinity/voice/*` | **Implemented & Tested** (automated unit + integration suite verified) |
 | **Deterministic Command Router & Tool Registry** | Local rule-based command parsing with filler stripping, natural phrasing variants (`open/launch/start/run/bring up/switch to <app>`, time, date, help, pause/mute, shutdown), and allowlisted `ToolRegistry` seam shared with future Gemini integration. | `backend/infinity/core/*` | **Implemented & Tested** (Phase 1) |
 | **Basic Desktop Automation (App Registry & Launcher)** | Packaged `default_apps.toml` + user `%APPDATA%\Infinity\apps.toml` (exe/AUMID/URI), exact + compact + token + fuzzy name resolution, non-shell `subprocess.Popen` launching, and process verification. | `backend/infinity/automation/*` | **Implemented & Tested** (Phase 1) |
-| **Desktop Application (Tauri 2 + React)** | Modern dark-first desktop UI, system tray, native notifications, settings, and authenticated local API + WebSocket/SSE bridge to the Python sidecar. | `desktop/*`, `backend/infinity/api/*` | **Planned** (Phase 2) |
+| **Desktop Application (Tauri 2 + React + FastAPI Sidecar)** | Solid-color dark-first (plus Light theme) desktop UI, Standby-by-default launch (`auto_start_voice = false`), authenticated loopback FastAPI + WebSocket bridge (`127.0.0.1:0`, stdin bearer token, `Host` header & Tauri CORS validation), Windows Job Object sidecar cleanup, system tray, single-instance lock, Windows autostart, Settings UI with microphone calibration (`FS-003`), native OS notifications + interactive nudge window, and PyInstaller `--onedir` sidecar build. | `desktop/*`, `backend/infinity/api/*`, `backend/infinity/config/writer.py`, `backend/infinity_sidecar.spec` | **Implemented & Tested** (Phase 2) |
 | **Advanced Desktop Automation & Workflows** | App registry UI, Chrome profiles (`--profile-directory`), Gmail account shortcuts, file/folder operations, and verified multi-step workflows. | `backend/infinity/automation/*` | **Planned** (Phase 3) |
 | **Task Management & Local-First Sync** | SQLite + SQLAlchemy + Alembic task CRUD, priorities, deadlines, completion percentage, data export/delete, and optional Supabase outbox sync. | `backend/infinity/database/*`, `backend/infinity/sync/*` | **Planned** (Phase 4) |
 | **Gemini AI & Agentic Intelligence** | Google Gen AI SDK integration with structured outputs, function calling onto the Tool Registry, permission manager, and confirmations for sensitive actions. | `backend/infinity/ai/*`, `backend/infinity/core/*` | **Planned** (Phase 5) |
@@ -64,27 +64,29 @@ Implementation statuses are strictly distinguished: **Planned**, **In Developmen
 
 ## 4. Complete Technology Stack
 
-### Currently Installed (Phases 0–1)
+### Currently Installed (Phases 0–2)
 | Technology | Purpose | Why Selected | Status |
 |---|---|---|---|
 | **Python 3.11** | Primary backend language | Strong AI/audio/Windows ecosystem; 3.11 offers broad Windows wheel support and improved performance over 3.10. | **Active** |
-| **Pydantic v2 + pydantic-settings** | Data validation & typed configuration | Strict runtime validation, nested `[voice]` TOML + env (`INFINITY_VOICE__*`) + `.env` precedence. | **Active** |
+| **Pydantic v2 + pydantic-settings + tomli-w** | Data validation, typed config & atomic TOML persistence | Strict runtime validation, nested `[voice]`/`[desktop]` TOML + env (`INFINITY_VOICE__*`) + `.env` precedence, and safe atomic config saving. | **Active** |
+| **FastAPI + Uvicorn + WebSockets** | Authenticated local loopback bridge | High-performance async HTTP + WebSocket API bound strictly to `127.0.0.1:0` with bearer auth, `Host` validation, and strict Tauri CORS. | **Active** |
+| **Tauri 2 (Rust) + Win32 Job Objects (`windows-sys`)** | Lightweight Windows desktop shell | Native WebView2 windowing, single-instance, system tray, autostart, notifications, interactive nudge window, and orphan-proof sidecar lifecycle. | **Active** |
+| **React 19 + TypeScript + Vite + Tailwind CSS v4 + `motion` + Zustand + Lucide React** | Desktop UI presentation layer | Strict TypeScript UI with offline-bundled IBM Plex Sans font, solid-color dark/light design tokens, and thin client store. | **Active** |
+| **PyInstaller (`--onedir`)** | Standalone Python sidecar bundling | Packages `infinity-backend.exe` + `_internal/` into Tauri `resources/backend/` without `--onefile` AV false positives or temp extraction delays. | **Active** |
 | **sounddevice + numpy** | Microphone capture & audio resampling | Low-overhead 16 kHz mono int16 80 ms frame streaming and lightweight linear resampling. | **Active** |
 | **Silero VAD + openWakeWord (`onnxruntime` CPU)** | Local VAD endpointing & optional custom wake-word ONNX | `silero_vad.onnx` runs at low CPU overhead without PyTorch; optional `openWakeWord` ONNX engine supports a custom-trained `hey_infinity.onnx` model (`FS-001`). | **Active** |
 | **faster-whisper + ctranslate2 (+ optional `[gpu]` NVIDIA wheels)** | Local speech-to-text | Auto-detects NVIDIA GPU (`large-v3-turbo`, `float16`, ~445 ms median latency) via pip-bundled `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` with automatic CPU `int8` (`base.en`) fallback, audio gain normalization, and dynamic vocabulary `initial_prompt`. | **Active** |
 | **piper-tts + pywin32 (SAPI fallback)** | Local text-to-speech & Windows APIs | High-quality neural voice (`en_GB-alan-medium`) isolated behind `TextToSpeech` protocol with automatic SAPI failover. | **Active** |
 | **psutil** | Process verification & benchmarking | Verifies launched Windows executables and tracks backend RSS memory. | **Active** |
-| **Pytest + pytest-cov + Ruff + Pyright** | Quality toolchain | Automated unit/integration tests, linting/formatting, and `standard`-mode type checking. | **Active** |
+| **Pytest + pytest-cov + Ruff + Pyright + Vitest + Cargo Clippy** | Cross-stack quality toolchain | Automated backend unit/integration tests, linting/formatting, static type checking, frontend unit tests, and Rust tests/lints. | **Active** |
 
-### Planned Remaining Stack (Phases 2–10)
+### Planned Remaining Stack (Phases 3–10)
 | Layer | Technologies | Notes / Validated Refinements |
 |---|---|---|
-| **Desktop Shell (Phase 2)** | Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS, shadcn/ui, `motion` (renamed from Framer Motion), Zustand, Recharts, Lucide React | Python backend bundled via PyInstaller `--onedir` sidecar. |
-| **Backend API (Phase 2)** | FastAPI, Uvicorn | Bound to `127.0.0.1` on an ephemeral port with per-launch bearer token. |
 | **Extended Windows Automation & Monitoring (Phases 3, 6)** | `pywinauto`, Chrome MV3 extension | Chrome profiles launched via `--profile-directory`; Playwright reserved for UI tests. |
 | **Persistence & Sync (Phase 4)** | SQLite, SQLAlchemy 2, Alembic, Supabase PostgreSQL + Auth + RLS | Local-first; Supabase optional and requires Supabase Auth for per-user RLS. |
 | **AI (Phase 5)** | Google Gemini API via `google-genai` SDK, `keyring` | User-provided API key stored in Windows Credential Manager via `keyring`. |
-| **Scheduling (Phase 8)** | APScheduler | Background reminders and wellness schedules. |
+| **Analytics & Scheduling (Phases 7–8)** | Recharts, APScheduler | Local productivity visualizations and background wellness schedules. |
 
 ---
 
@@ -125,6 +127,13 @@ Detailed feature workflows will be documented here as each phase is implemented.
 - **Processing Steps:** `SpeechEndpointer` (Silero VAD ONNX) captures utterance -> `SpeechToText` transcribes in-memory float32 audio -> `extract_wake_command()` verifies `"Hey Infinity"` / `"Infinity"` (if wake-only, calls `play_chime()` and opens a follow-up capture window; if inline, executes immediately) -> `CommandRouter` normalizes punctuation/wake/politeness phrases and extracts intent -> `Assistant` invokes allowlisted `ToolRegistry` (`open_application`, `get_time`, `get_date`) -> `AppController` resolves & launches target (`exe`, `uri`, or `aumid`) without `shell=True` -> `FallbackTTS` speaks result -> `mic.clear()` & detector reset prevent self-triggering.
 - **Error Handling:** Missing models raise `ModelNotFoundError` (exit 3 with download instructions); microphone errors trigger exponential reconnect backoff (1–30 s); low-confidence STT speaks *"Sorry, I didn't catch that."* and returns to `IDLE`; any unexpected pipeline error logs and resets cleanly to `IDLE`.
 
+### Phase 2: Desktop Application & Local Authenticated Sidecar Bridge (Implemented)
+- **Trigger:** Launching the Tauri 2 desktop app (`.\scripts\dev_desktop.ps1` or packaged binary).
+- **Processing Steps:** Rust enforces single-instance lock -> creates Windows system tray -> generates 32-byte hex bearer token (`OsRng`) -> spawns Python sidecar (`infinity serve --host 127.0.0.1 --port 0 --token-stdin --no-console-log`, attached to a Windows `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object) -> writes token via stdin -> parses `INFINITY_READY {"host", "port"}` -> verifies `GET /api/v1/health` -> React requests connection details via Tauri IPC (`get_backend_connection`), loads initial status/settings/apps/devices, and opens WebSocket `/api/v1/events` with first-message token auth.
+- **Voice Standby Default:** Voice pipeline starts in `standby` (`desktop.auto_start_voice = false`) so desktop startup stays light and fast; users click **Start voice** (or opt into auto-start in Settings) to load local STT/VAD/TTS on a background worker thread without blocking the UI.
+- **Notifications & Interactive Nudges:** Standard alerts use native Windows notifications (`tauri-plugin-notification`); interactive action-button nudges open Infinity's hidden borderless always-on-top `nudge` window bottom-right above the taskbar and forward clicked action IDs back to the main window.
+- **Shutdown:** Quitting from the tray (or closing when minimize-to-tray is disabled) calls `POST /api/v1/shutdown`, waits for graceful exit, and closes the Job Object so no orphan sidecar process can survive.
+
 ---
 
 ## 7. AI and Voice Architecture
@@ -142,12 +151,13 @@ Detailed feature workflows will be documented here as each phase is implemented.
 
 ## 8. Windows Integration
 
-- **Implemented (Phases 0–1):**
+- **Implemented (Phases 0–2):**
   - Per-user config under `%APPDATA%\Infinity` (`config.toml`, `apps.toml`) and local runtime data/models/logs under `%LOCALAPPDATA%\Infinity`.
   - Non-shell process launching via `subprocess.Popen([path, *args], creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)`, URI launching via `os.startfile`, and Store app launching via `explorer.exe shell:AppsFolder\<AUMID>`.
   - Launch verification via `proc.wait(timeout=1.0)` + `psutil` process check, with `verify="none"` for `explorer.exe` (which returns exit code 1 even on success).
   - Pip-installed NVIDIA DLL discovery (`cuda_support.register_nvidia_dll_dirs()`) using `os.add_dll_directory` and `PATH` injection.
-- **Planned (Phases 2, 3, 6):** Tauri system tray & single-instance shell, Chrome profile launching (`--profile-directory`), event-driven foreground tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`, no keystroke capture), and UWP (`ApplicationFrameHost.exe`) child-process resolution without administrator privileges.
+  - Tauri 2 Windows shell with single-instance lock, system tray menu, minimize-to-tray, Windows user startup (`tauri-plugin-autostart`), `CREATE_NO_WINDOW` sidecar spawning attached to a Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), native OS notifications, and borderless always-on-top nudge window.
+- **Planned (Phases 3, 6):** Chrome profile launching (`--profile-directory`), event-driven foreground tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`, no keystroke capture), and UWP (`ApplicationFrameHost.exe`) child-process resolution without administrator privileges.
 
 ---
 
@@ -172,10 +182,16 @@ Detailed feature workflows will be documented here as each phase is implemented.
 
 ## 11. Application Interface
 
-*(Planned for Phase 2 — not yet implemented.)*
+Implemented in Phase 2 (`desktop/src/`):
 
-- Dark-first Tauri 2 + React + TypeScript desktop application following solid-color, restrained professional desktop design (no neon, no glowing borders, no excessive gradients or glassmorphism).
-- Planned navigation: Home, Voice Assistant, Focus Manager, Tasks, Activity Monitor, Productivity Analytics, Sleep & Wellness, Automation & Workflows, and Settings, plus a Windows system tray menu.
+- **Design System:** Restrained solid-color desktop palette (dark charcoal `#141518` / `#1B1D22` / `#23262D` default + light `#F5F6F8` / `#FFFFFF` theme, calm slate-cobalt `#4A78B8` accent, 1 px borders, offline-bundled IBM Plex Sans font, zero neon/glows/decorative gradients).
+- **Implemented Screens & Chrome:**
+  - **Persistent Status Bar & Left Sidebar:** Live sidecar + WebSocket indicator, live voice state badge, quick Start/Pause/Resume/Push-to-Talk buttons, and navigation across active Phase 2 screens (**Home**, **Voice Assistant**, **Settings**) plus clearly labeled upcoming roadmap views (**Automation**, **Tasks**, **Activity**, **Focus Manager**, **Analytics**, **Sleep & Wellness**).
+  - **Home (`HomePage.tsx`):** Quick text command bar (with optional TTS speak toggle), runtime snapshot cards (STT model/device, wake/TTS engines, local model readiness), real session activity feed, and one-click Quick-Launch Apps from `AppRegistry`.
+  - **Voice Assistant (`VoicePage.tsx`):** Minimal `motion` status indicator (respecting `prefers-reduced-motion`), Start/Stop/Pause/Resume/Push-to-Talk controls, live in-memory transcription feed with confidence metrics, and voice command reply history.
+  - **Settings (`SettingsPage.tsx`):** Tabbed `config.toml`-persisted preferences for **Voice & Audio** (microphone selector, interactive 3-second Mic & STT Test `FS-003`, wake engine, STT device, TTS engine, VAD threshold/silence sliders, chime & gain toggles), **Desktop & Notifications** (theme, auto-start voice toggle, minimize-to-tray, Windows autostart, OS notification & interactive nudge testers), and **Models & Diagnostics** (model status/download and local paths).
+  - **Interactive Nudge Window (`NudgePage.tsx`):** Hidden borderless always-on-top toast window positioned bottom-right above the Windows taskbar for clickable action buttons.
+  - **Windows System Tray (`tray.rs`):** Left-click restores window; right-click menu offers Show/Hide, Pause/Resume Voice, Push-to-Talk, and Quit Infinity.
 
 ---
 
@@ -190,7 +206,7 @@ Detailed feature workflows will be documented here as each phase is implemented.
 
 ## 13. Project Folder Structure
 
-Actual current repository structure (Phase 1):
+Actual current repository structure (Phase 2):
 
 ```text
 Infinity/
@@ -199,23 +215,31 @@ Infinity/
 │       └── master-project-rules.md
 ├── .github/
 │   └── workflows/
-│       └── backend-ci.yml            # Windows CI: ruff, pyright, unit pytest
+│       ├── backend-ci.yml            # Windows CI: ruff, pyright, unit pytest
+│       └── desktop-ci.yml            # Windows CI: tsc, Vitest, Vite build, cargo test/clippy
 ├── backend/
 │   ├── infinity/
-│   │   ├── __init__.py               # Package version (0.2.0) & APP_NAME ("Infinity")
-│   │   ├── __main__.py               # CLI: info, devices, models, text, voice, --version
+│   │   ├── __init__.py               # Package version (0.3.0) & APP_NAME ("Infinity")
+│   │   ├── __main__.py               # CLI: info, devices, models, text, voice, mic-test, serve
+│   │   ├── api/
+│   │   │   ├── app.py                # FastAPI factory & loopback Uvicorn runner
+│   │   │   ├── events_ws.py          # Authenticated WebSocket EventHub
+│   │   │   ├── runtime.py            # Thread-safe BackendRuntime coordinating voice & API
+│   │   │   ├── schemas.py            # Pydantic v2 API request/response schemas
+│   │   │   └── security.py           # Bearer auth, HostHeaderMiddleware, strict Tauri CORS
 │   │   ├── automation/
 │   │   │   ├── app_controller.py     # Verified non-shell Win32 app launcher
 │   │   │   ├── app_registry.py       # TOML registry with exact & fuzzy resolution
 │   │   │   └── default_apps.toml     # Packaged Windows default applications
 │   │   ├── config/
 │   │   │   ├── paths.py              # Windows APPDATA/LOCALAPPDATA & config file resolution
-│   │   │   └── settings.py           # Settings + nested VoiceSettings (TOML + env)
+│   │   │   ├── settings.py           # Settings + nested VoiceSettings & DesktopSettings
+│   │   │   └── writer.py             # Atomic validated config.toml writer
 │   │   ├── core/
 │   │   │   ├── assistant.py          # Transport-agnostic command orchestrator
 │   │   │   ├── bootstrap.py          # Composition root wiring assistant & voice pipeline
 │   │   │   ├── command_router.py     # Deterministic offline intent parser
-│   │   │   ├── events.py             # Thread-safe EventBus
+│   │   │   ├── events.py             # Thread-safe EventBus with subscribe_all/unsubscribe
 │   │   │   ├── intents.py            # Intent & CommandResult contracts
 │   │   │   ├── tool_registry.py      # Allowlisted ToolRegistry with Pydantic validation
 │   │   │   └── tools/
@@ -223,66 +247,77 @@ Infinity/
 │   │   │       └── system_tools.py   # GetTimeTool, GetDateTool
 │   │   ├── utils/
 │   │   │   └── logging.py            # Idempotent rotating file + console logger
-│   │   └── voice/
-│   │       ├── audio.py              # 16 kHz / 80 ms constants & numpy resampling
-│   │       ├── chime.py              # Non-blocking wake acknowledgement tone
-│   │       ├── cuda_support.py       # Pip NVIDIA CUDA/cuDNN DLL discovery
-│   │       ├── microphone.py         # sounddevice 80 ms frame stream & device listing
-│   │       ├── model_manager.py      # Local model downloads & status checks
-│   │       ├── speech_to_text.py     # faster-whisper CUDA auto-detect + CPU fallback
-│   │       ├── text_to_speech.py     # PiperTTS + SapiTTS + FallbackTTS
-│   │       ├── vad.py                # SileroVad (ONNX) + frame-counted SpeechEndpointer
-│   │       ├── voice_manager.py      # Voice state machine & self-trigger suppression
-│   │       └── wake_word.py          # openWakeWord ONNX detector + refractory gate
+│   │   └── voice/                    # Local microphone, Silero VAD, faster-whisper, Piper/SAPI
 │   ├── tests/
 │   │   ├── conftest.py               # Isolated env fixture + REAL_MODEL_DIR capture
 │   │   ├── integration/
+│   │   │   ├── test_sidecar_e2e.py   # Live sidecar HTTP/WS/Host/shutdown process E2E test
 │   │   │   └── test_voice_roundtrip.py
-│   │   └── unit/                     # 18 unit test modules (83 tests)
+│   │   └── unit/                     # 22 unit test modules (132 tests)
+│   ├── infinity_sidecar.spec         # PyInstaller --onedir build spec
+│   ├── sidecar_entry.py              # PyInstaller executable entrypoint
 │   └── pyproject.toml
+├── desktop/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── layout/               # AppShell, StatusBar
+│   │   │   └── ui/                   # Solid-color Button, Card, Badge, Switch primitives
+│   │   ├── lib/                      # Typed API client, WebSocket client, Tauri IPC wrapper
+│   │   ├── pages/                    # HomePage, VoicePage, SettingsPage, NudgePage, PlaceholderPage
+│   │   ├── stores/                   # Zustand appStore
+│   │   ├── types/                    # TypeScript API/WS contracts
+│   │   ├── __tests__/                # Vitest component, store & API client tests
+│   │   ├── App.tsx, main.tsx, index.css
+│   ├── src-tauri/
+│   │   ├── capabilities/default.json
+│   │   ├── icons/                    # Generated Infinity PNG & multi-res ICO assets
+│   │   ├── resources/backend/        # Target directory for PyInstaller --onedir sidecar bundle
+│   │   ├── src/
+│   │   │   ├── lib.rs, main.rs       # Tauri 2 app setup, plugins & IPC commands
+│   │   │   ├── sidecar.rs            # Token gen, sidecar spawn, Win32 Job Object & health check
+│   │   │   ├── tray.rs               # Windows system tray menu & actions
+│   │   │   └── nudge.rs              # Bottom-right interactive nudge window controller
+│   │   ├── Cargo.toml, build.rs, tauri.conf.json
+│   └── package.json, tsconfig.json, vite.config.ts, vitest.config.ts
 ├── docs/
 │   ├── decisions/
 │   │   ├── ADR-0001-technology-stack.md
-│   │   └── ADR-0002-voice-pipeline-and-gpu.md
+│   │   ├── ADR-0002-voice-pipeline-and-gpu.md
+│   │   └── ADR-0003-desktop-bridge-and-sidecar.md
 │   ├── development-standards.md
 │   ├── implementation-roadmap.md
 │   └── security.md
 ├── scripts/
 │   ├── benchmark_voice.py            # Wake-word CPU, STT latency & RSS benchmark
-│   ├── check.ps1                     # Runs ruff, pyright, pytest with coverage
+│   ├── build_sidecar.ps1             # Builds PyInstaller --onedir sidecar into Tauri resources
+│   ├── check.ps1                     # Runs backend, frontend, and Rust quality checks
+│   ├── dev_desktop.ps1               # Launches Tauri 2 desktop app with Python venv sidecar
 │   ├── run_dev.ps1                   # Runs python -m infinity
 │   └── setup.ps1                     # Creates Python 3.11 venv (-Gpu, -SkipModels)
-├── .editorconfig
-├── .env.example
-├── .gitattributes
-├── .gitignore
-├── ARCHITECTURE.md
-├── CHANGELOG.md
-├── FUTURE_SCOPE.md
-├── PROJECT_EXPLANATION.md
-└── README.md
+├── ARCHITECTURE.md, CHANGELOG.md, FUTURE_SCOPE.md, PROJECT_EXPLANATION.md, README.md
 ```
 
 ---
 
 ## 14. Current Project Status
 
-- **Current Development Phase:** Phase 1 — Voice Foundation & Listening Accuracy Upgrade (`CHANGE-001`–`CHANGE-003`) on `main`.
-- **Target Development Hardware:** 16 GB RAM, dedicated NVIDIA GPU (8 GB VRAM) — CUDA acceleration verified (`large-v3-turbo`, `float16`, < 500 ms median STT latency), with automatic CPU `int8` (`base.en`) fallback preserved for CPU-only machines.
+- **Current Development Phase:** Phase 2 — Desktop Application (`CHANGE-005`) on `feature/phase2-desktop-app`.
+- **Target Development Hardware:** 16 GB RAM, dedicated NVIDIA GPU (8 GB VRAM) — CUDA acceleration verified (`large-v3-turbo`, `float16`, < 500 ms median STT latency), with automatic CPU `int8` (`base.en`) fallback preserved for CPU-only machines. Rust (`1.100.1`) and Visual Studio Build Tools are installed under `D:\DevTools`.
 - **Completed Functionality:**
   - Phase 0 foundation (`CHANGE-001`): Python 3.11 backend package (`infinity`), typed settings, Windows paths, rotating logging, CLI, developer scripts, Windows CI, and canonical documentation.
-  - Phase 1 voice pipeline (`CHANGE-002`) and accuracy / `"Hey Infinity"` wake upgrade (`CHANGE-003`): Silero VAD + `faster-whisper` keyword-gated `"Hey Infinity"` / `"Infinity"` wake mode, optional custom `openWakeWord` ONNX support, `large-v3-turbo` CUDA STT, pre-wake preroll handoff, trailing-silence trimming, audio gain normalization, dynamic vocabulary `initial_prompt`, native-rate mic fallback, Push-to-Talk (`--ptt`), `--verbose` / `mic-test` diagnostics, flexible offline `CommandRouter`, compact/token `AppRegistry` resolution, and automated unit + real-model integration tests.
-- **Work in Progress:** Ready for Phase 2 planning (Desktop Application).
-- **Pending Functionality:** Phases 2–10 (Tauri Desktop App, Extended Automation & Workflows, Task Management & Sync, Gemini Agentic Intelligence, Activity Monitoring, Balanced Focus Manager, Sleep & Wellness, Advanced Agentic Capabilities, Release Packaging).
+  - Phase 1 voice pipeline (`CHANGE-002`–`CHANGE-004`): Silero VAD + `faster-whisper` keyword-gated `"Hey Infinity"` / `"Infinity"` wake mode (with soft-H tolerance and stray-greeting resilience), optional custom `openWakeWord` ONNX support, `large-v3-turbo` CUDA STT, pre-wake preroll handoff, trailing-silence trimming, audio gain normalization, dynamic vocabulary `initial_prompt`, native-rate mic fallback, Push-to-Talk (`--ptt`), `--verbose` / `mic-test` diagnostics, flexible offline `CommandRouter`, compact/token `AppRegistry` resolution, and automated unit + real-model integration tests.
+  - Phase 2 desktop application (`CHANGE-005`): Authenticated local FastAPI + WebSocket bridge (`127.0.0.1:0`, stdin bearer token, `Host` header & Tauri CORS checks), atomic `config.toml` writer, Standby-by-default voice lifecycle, Tauri 2 Rust shell with Windows Job Object sidecar cleanup, system tray, single-instance lock, autostart, React + TypeScript solid-color UI (Home, Voice Assistant, Settings with `FS-003` mic calibration, interactive Windows nudge window), and verified PyInstaller `--onedir` sidecar bundle (`367.9 MB`).
+- **Work in Progress:** Ready for user interactive walkthrough of `.\scripts\dev_desktop.ps1` and Phase 3 planning.
+- **Pending Functionality:** Phases 3–10 (Extended Desktop Automation & Workflows, Task Management & Sync, Gemini Agentic Intelligence, Activity Monitoring, Balanced Focus Manager, Sleep & Wellness, Advanced Agentic Capabilities, Release Packaging).
 - **Known Limitations:**
-  - Rust/Cargo and Visual Studio C++ Build Tools are not yet installed on this machine (required before Phase 2; WebView2 `158.0.4370.61` is already installed).
-  - With CUDA + cuBLAS/cuDNN + `large-v3-turbo` + Piper + Silero VAD loaded simultaneously, host process RSS is ~1 GB (plus ~1.6 GB GPU VRAM); users wanting lower memory can set `INFINITY_VOICE__STT_DEVICE=cpu`.
+  - With CUDA + cuBLAS/cuDNN + `large-v3-turbo` + Piper + Silero VAD loaded simultaneously, host process RSS is ~1 GB (plus ~1.6 GB GPU VRAM); desktop launches in Standby by default (`auto_start_voice = false`) and users can select `cpu` in Settings for lower-RAM operation.
+  - Packaged PyInstaller `--onedir` sidecar directory is ~368 MB due to bundled ONNX/CTranslate2/audio libraries; cold start to `INFINITY_READY` measured ~5.3 s (dev venv sidecar starts in ~1 s).
   - Default `"Hey Infinity"` wake activation runs via Silero VAD + `faster-whisper`; training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in `FUTURE_SCOPE.md` (`FS-001`).
-- **Next Planned Milestone:** Phase 2 — Desktop Application (Tauri 2 + React + FastAPI sidecar).
+- **Next Planned Milestone:** Phase 3 — Extended Desktop Automation & Workflows.
 
 ---
 
 ## 15. Future Scope
 
-- **Approved Future Requirements (Phases 1–10):** Local voice assistant, Tauri desktop UI, Windows automation workflows, offline-first task manager with optional Supabase sync, Gemini tool-calling agent, Balanced Focus Manager, and Sleep & Wellness reminders.
-- **Deferred Upgrades, Suggestions & Experimental Ideas:** Tracked canonically in [FUTURE_SCOPE.md](FUTURE_SCOPE.md) (`FS-001` custom `hey_infinity.onnx` wake-word training, `FS-002` AEC/barge-in, `FS-003` UI mic calibration wizard, `FS-004` Windows app discovery, `FS-005` workflow recording, `FS-006` strict focus mode, `FS-007` adaptive scheduling, `FS-008` quantized VRAM presets).
+- **Approved Future Requirements (Phases 3–10):** Extended Windows automation workflows, offline-first task manager with optional Supabase sync, Gemini tool-calling agent, Balanced Focus Manager, Sleep & Wellness reminders, and release installer packaging.
+- **Deferred Upgrades, Suggestions & Experimental Ideas:** Tracked canonically in [FUTURE_SCOPE.md](FUTURE_SCOPE.md) (`FS-001` custom `hey_infinity.onnx` wake-word training, `FS-002` AEC/barge-in, `FS-003` UI mic calibration wizard — **Completed in `CHANGE-005`**, `FS-004` Windows app discovery, `FS-005` workflow recording, `FS-006` strict focus mode, `FS-007` adaptive scheduling, `FS-008` quantized VRAM presets).
