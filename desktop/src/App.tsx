@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/Button";
+import { AutomationPage } from "@/pages/AutomationPage";
 import { HomePage } from "@/pages/HomePage";
 import { NudgePage } from "@/pages/NudgePage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
@@ -10,17 +11,6 @@ import { VoicePage } from "@/pages/VoicePage";
 import { useAppStore } from "@/stores/appStore";
 
 const UPCOMING_META = {
-  automation: {
-    title: "Automation & Workflows",
-    phase: "Phase 3",
-    description:
-      "Visual app registry editor, Chrome profile shortcuts, Gmail accounts, and verified multi-step workflows.",
-    deliverables: [
-      "GUI management for apps.toml and Windows app discovery",
-      "Chrome --profile-directory and Gmail account index shortcuts",
-      "Declarative multi-step workspace workflows with step verification",
-    ],
-  },
   tasks: {
     title: "Task Management",
     phase: "Phase 4",
@@ -114,6 +104,8 @@ export function App() {
   let content = <HomePage />;
   if (activeSection === "voice") {
     content = <VoicePage />;
+  } else if (activeSection === "automation") {
+    content = <AutomationPage />;
   } else if (activeSection === "settings") {
     content = <SettingsPage />;
   } else if (activeSection !== "home") {

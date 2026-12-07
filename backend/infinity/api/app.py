@@ -20,21 +20,38 @@ from infinity import __version__
 from infinity.api.events_ws import EventHub
 from infinity.api.runtime import BackendRuntime
 from infinity.api.schemas import (
+    ActionResultResponse,
     AppInfo,
+    AppUpsertRequest,
     AudioDeviceInfo,
+    BrowserProfile,
     CommandRequest,
     CommandResponse,
+    DeleteResponse,
+    DiscoveredApp,
+    FolderBookmark,
+    FolderBookmarkUpsertRequest,
+    GmailShortcut,
+    GmailShortcutUpsertRequest,
     HealthResponse,
     MicTestRequest,
     MicTestResponse,
     ModelDownloadResponse,
     ModelsStatusResponse,
+    OpenBrowserProfileRequest,
+    PlacementTemplateRequest,
     SettingsPatchRequest,
     SettingsResponse,
+    ShortcutsResponse,
     ShutdownResponse,
     StatusResponse,
     VoiceActionResponse,
     VoiceStateResponse,
+    WebsiteBookmark,
+    WebsiteBookmarkUpsertRequest,
+    WorkflowDefinition,
+    WorkflowRunResult,
+    WorkflowUpsertRequest,
 )
 from infinity.api.security import (
     HostHeaderMiddleware,
@@ -42,6 +59,7 @@ from infinity.api.security import (
     build_allowed_hosts,
     make_bearer_dependency,
 )
+from infinity.automation.app_registry import AppRegistryError
 from infinity.config.settings import Settings
 from infinity.voice.microphone import MicrophoneError
 from infinity.voice.model_manager import ModelNotFoundError
@@ -88,7 +106,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=allowed_cors_origins(runtime.settings.environment),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
@@ -115,6 +133,189 @@ def create_app(
     @app.get("/api/v1/apps", response_model=list[AppInfo], dependencies=[auth_dep])
     async def get_apps() -> list[AppInfo]:
         return runtime.list_apps()
+
+    @app.post("/api/v1/apps", response_model=AppInfo, dependencies=[auth_dep])
+    async def post_app(req: AppUpsertRequest) -> AppInfo:
+        try:
+            return await asyncio.to_thread(runtime.upsert_app, req)
+        except AppRegistryError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/apps/{name}", response_model=DeleteResponse, dependencies=[auth_dep])
+    async def delete_app(name: str) -> DeleteResponse:
+        try:
+            res = await asyncio.to_thread(runtime.delete_app, name)
+        except AppRegistryError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.get(
+        "/api/v1/apps/discover",
+        response_model=list[DiscoveredApp],
+        dependencies=[auth_dep],
+    )
+    async def get_discover_apps(include_store: bool = True) -> list[DiscoveredApp]:
+        return await asyncio.to_thread(runtime.discover_apps, include_store=include_store)
+
+    @app.get(
+        "/api/v1/browsers/profiles",
+        response_model=list[BrowserProfile],
+        dependencies=[auth_dep],
+    )
+    async def get_browser_profiles() -> list[BrowserProfile]:
+        return await asyncio.to_thread(runtime.list_browser_profiles)
+
+    @app.post(
+        "/api/v1/browsers/profiles/open",
+        response_model=ActionResultResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_open_browser_profile(
+        req: OpenBrowserProfileRequest,
+    ) -> ActionResultResponse:
+        return await asyncio.to_thread(runtime.open_browser_profile, req)
+
+    @app.get("/api/v1/shortcuts", response_model=ShortcutsResponse, dependencies=[auth_dep])
+    async def get_shortcuts() -> ShortcutsResponse:
+        return runtime.list_shortcuts()
+
+    @app.post(
+        "/api/v1/shortcuts/websites",
+        response_model=WebsiteBookmark,
+        dependencies=[auth_dep],
+    )
+    async def post_website_bookmark(req: WebsiteBookmarkUpsertRequest) -> WebsiteBookmark:
+        try:
+            return await asyncio.to_thread(runtime.upsert_website_bookmark, req)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.delete(
+        "/api/v1/shortcuts/websites/{bookmark_id}",
+        response_model=DeleteResponse,
+        dependencies=[auth_dep],
+    )
+    async def delete_website_bookmark(bookmark_id: str) -> DeleteResponse:
+        res = await asyncio.to_thread(runtime.delete_website_bookmark, bookmark_id)
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.post(
+        "/api/v1/shortcuts/websites/{bookmark_id}/open",
+        response_model=ActionResultResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_open_website_bookmark(bookmark_id: str) -> ActionResultResponse:
+        return await asyncio.to_thread(runtime.open_website_bookmark, bookmark_id)
+
+    @app.post(
+        "/api/v1/shortcuts/gmail",
+        response_model=GmailShortcut,
+        dependencies=[auth_dep],
+    )
+    async def post_gmail_shortcut(req: GmailShortcutUpsertRequest) -> GmailShortcut:
+        return await asyncio.to_thread(runtime.upsert_gmail_shortcut, req)
+
+    @app.delete(
+        "/api/v1/shortcuts/gmail/{shortcut_id}",
+        response_model=DeleteResponse,
+        dependencies=[auth_dep],
+    )
+    async def delete_gmail_shortcut(shortcut_id: str) -> DeleteResponse:
+        res = await asyncio.to_thread(runtime.delete_gmail_shortcut, shortcut_id)
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.post(
+        "/api/v1/shortcuts/gmail/{shortcut_id}/open",
+        response_model=ActionResultResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_open_gmail_shortcut(shortcut_id: str) -> ActionResultResponse:
+        return await asyncio.to_thread(runtime.open_gmail_shortcut, shortcut_id)
+
+    @app.post(
+        "/api/v1/shortcuts/folders",
+        response_model=FolderBookmark,
+        dependencies=[auth_dep],
+    )
+    async def post_folder_bookmark(req: FolderBookmarkUpsertRequest) -> FolderBookmark:
+        return await asyncio.to_thread(runtime.upsert_folder_bookmark, req)
+
+    @app.delete(
+        "/api/v1/shortcuts/folders/{bookmark_id}",
+        response_model=DeleteResponse,
+        dependencies=[auth_dep],
+    )
+    async def delete_folder_bookmark(bookmark_id: str) -> DeleteResponse:
+        res = await asyncio.to_thread(runtime.delete_folder_bookmark, bookmark_id)
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.post(
+        "/api/v1/shortcuts/folders/{bookmark_id}/open",
+        response_model=ActionResultResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_open_folder_bookmark(bookmark_id: str) -> ActionResultResponse:
+        return await asyncio.to_thread(runtime.open_folder_bookmark, bookmark_id)
+
+    @app.get(
+        "/api/v1/workflows",
+        response_model=list[WorkflowDefinition],
+        dependencies=[auth_dep],
+    )
+    async def get_workflows() -> list[WorkflowDefinition]:
+        return runtime.list_workflows()
+
+    @app.post(
+        "/api/v1/workflows",
+        response_model=WorkflowDefinition,
+        dependencies=[auth_dep],
+    )
+    async def post_workflow(req: WorkflowUpsertRequest) -> WorkflowDefinition:
+        return await asyncio.to_thread(runtime.upsert_workflow, req)
+
+    @app.delete(
+        "/api/v1/workflows/{workflow_id}",
+        response_model=DeleteResponse,
+        dependencies=[auth_dep],
+    )
+    async def delete_workflow(workflow_id: str) -> DeleteResponse:
+        res = await asyncio.to_thread(runtime.delete_workflow, workflow_id)
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.post(
+        "/api/v1/workflows/templates/placement",
+        response_model=WorkflowDefinition,
+        dependencies=[auth_dep],
+    )
+    async def post_placement_template(req: PlacementTemplateRequest) -> WorkflowDefinition:
+        return await asyncio.to_thread(runtime.create_placement_template, req)
+
+    @app.post(
+        "/api/v1/workflows/{workflow_id}/run",
+        response_model=WorkflowRunResult,
+        dependencies=[auth_dep],
+    )
+    async def post_run_workflow(workflow_id: str) -> WorkflowRunResult:
+        try:
+            return await asyncio.to_thread(runtime.run_workflow, workflow_id)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
 
     @app.get("/api/v1/voice/state", response_model=VoiceStateResponse, dependencies=[auth_dep])
     async def get_voice_state() -> VoiceStateResponse:

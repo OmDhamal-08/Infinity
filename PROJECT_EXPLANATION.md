@@ -1,7 +1,7 @@
 # Infinity — Project Explanation
 
 > **Canonical Project Knowledge Document**
-> Last updated: 2026-12-07 (Phase 2 — Desktop Application: Tauri 2 + React + FastAPI Sidecar, `CHANGE-005`)
+> Last updated: 2026-12-07 (Phase 3 — Extended Desktop Automation & Workflows, `CHANGE-006`)
 >
 > **Naming:** The project is named **Infinity** (Python package `infinity`, CLI `infinity`, env prefix `INFINITY_`, local data under `%LOCALAPPDATA%\Infinity`, wake phrases `"Hey Infinity"` / `"Infinity"`). Training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in [FUTURE_SCOPE.md](FUTURE_SCOPE.md) (`FS-001`).
 
@@ -53,7 +53,7 @@ Implementation statuses are strictly distinguished: **Planned**, **In Developmen
 | **Deterministic Command Router & Tool Registry** | Local rule-based command parsing with filler stripping, natural phrasing variants (`open/launch/start/run/bring up/switch to <app>`, time, date, help, pause/mute, shutdown), and allowlisted `ToolRegistry` seam shared with future Gemini integration. | `backend/infinity/core/*` | **Implemented & Tested** (Phase 1) |
 | **Basic Desktop Automation (App Registry & Launcher)** | Packaged `default_apps.toml` + user `%APPDATA%\Infinity\apps.toml` (exe/AUMID/URI), exact + compact + token + fuzzy name resolution, non-shell `subprocess.Popen` launching, and process verification. | `backend/infinity/automation/*` | **Implemented & Tested** (Phase 1) |
 | **Desktop Application (Tauri 2 + React + FastAPI Sidecar)** | Solid-color dark-first (plus Light theme) desktop UI, Standby-by-default launch (`auto_start_voice = false`), authenticated loopback FastAPI + WebSocket bridge (`127.0.0.1:0`, stdin bearer token, `Host` header & Tauri CORS validation), Windows Job Object sidecar cleanup, system tray, single-instance lock, Windows autostart, Settings UI with microphone calibration (`FS-003`), native OS notifications + interactive nudge window, and PyInstaller `--onedir` sidecar build. | `desktop/*`, `backend/infinity/api/*`, `backend/infinity/config/writer.py`, `backend/infinity_sidecar.spec` | **Implemented & Tested** (Phase 2) |
-| **Advanced Desktop Automation & Workflows** | App registry UI, Chrome profiles (`--profile-directory`), Gmail account shortcuts, file/folder operations, and verified multi-step workflows. | `backend/infinity/automation/*` | **Planned** (Phase 3) |
+| **Advanced Desktop Automation & Workflows** | Atomic `apps.toml` CRUD UI + on-demand Windows Start Menu/Store app discovery (`FS-004`), Chrome/Edge `--profile-directory` discovery & launching, Gmail account shortcuts (`mail/u/N`), safe non-destructive file/folder ops & bookmarks (`automation.toml`), and declarative multi-step verified workflows (`workflows.toml`, starter Placement Workspace template, live WebSocket step verification, and voice/text triggering). | `backend/infinity/automation/*`, `backend/infinity/core/tools/*`, `desktop/src/pages/AutomationPage.tsx` | **Implemented & Tested** (Phase 3) |
 | **Task Management & Local-First Sync** | SQLite + SQLAlchemy + Alembic task CRUD, priorities, deadlines, completion percentage, data export/delete, and optional Supabase outbox sync. | `backend/infinity/database/*`, `backend/infinity/sync/*` | **Planned** (Phase 4) |
 | **Gemini AI & Agentic Intelligence** | Google Gen AI SDK integration with structured outputs, function calling onto the Tool Registry, permission manager, and confirmations for sensitive actions. | `backend/infinity/ai/*`, `backend/infinity/core/*` | **Planned** (Phase 5) |
 | **Activity Monitoring (Apps, Websites, Manual)** | Event-driven Windows foreground app tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`), UWP resolution, MV3 Chrome extension, and manual offline activity logging. | `backend/infinity/monitoring/*`, `browser-extension/*` | **Planned** (Phase 6) |
@@ -133,6 +133,12 @@ Detailed feature workflows will be documented here as each phase is implemented.
 - **Voice Standby Default:** Voice pipeline starts in `standby` (`desktop.auto_start_voice = false`) so desktop startup stays light and fast; users click **Start voice** (or opt into auto-start in Settings) to load local STT/VAD/TTS on a background worker thread without blocking the UI.
 - **Notifications & Interactive Nudges:** Standard alerts use native Windows notifications (`tauri-plugin-notification`); interactive action-button nudges open Infinity's hidden borderless always-on-top `nudge` window bottom-right above the taskbar and forward clicked action IDs back to the main window.
 - **Shutdown:** Quitting from the tray (or closing when minimize-to-tray is disabled) calls `POST /api/v1/shutdown`, waits for graceful exit, and closes the Job Object so no orphan sidecar process can survive.
+
+### Phase 3: Extended Desktop Automation & Multi-Step Verified Workflows (Implemented)
+- **Trigger:** Clicking **Run** in Desktop UI -> Automation -> Workflows, clicking Launch/Open on an app, live Chrome/Edge profile, website bookmark, Gmail alias, or folder bookmark, or saying/typing natural commands such as `"open completed projects"`, `"open professional email"`, `"open personal"`, `"open leetcode"`, or `"run placement workspace"`.
+- **Unified Smart Target Resolution:** Generic `"open <target>"` commands pass through `TargetResolver`, which checks registered apps, saved folder bookmarks (plus built-in Windows folders), website bookmarks, saved Gmail shortcuts, live Chrome/Edge profiles (read dynamically from `Local State` by friendly name/email — never hardcoded, so renaming a profile in Chrome updates automatically), and workflows with singular/plural and fuzzy matching. Explicit keywords (`folder`, `app`, `email`/`gmail`/`mail`/`inbox`, `profile`/`chrome`/`edge`, `website`/`site`, `workflow`) narrow resolution immediately, and exact cross-type collisions ask the user to disambiguate cleanly.
+- **Processing Steps:** Resolved actions and `/api/v1/workflows/{id}/run` invoke tools strictly through `ToolRegistry` -> controllers validate URLs (`http`/`https` only), non-system paths, and launch targets without `shell=True` -> each workflow step verifies execution (`psutil` / exit-code / path existence), emits `workflow.step_completed` over `EventBus` -> WebSocket `/api/v1/events`, and returns a per-step `WorkflowRunResult`.
+- **App Registry & Discovery (`FS-004`):** Users can add/override/toggle/remove entries in `%APPDATA%\Infinity\apps.toml` with live hot-reloading, or click **Scan Installed Windows Apps** to inspect Start Menu `.lnk` shortcuts and Store AUMIDs and import them in one click.
 
 ---
 
@@ -301,19 +307,20 @@ Infinity/
 
 ## 14. Current Project Status
 
-- **Current Development Phase:** Phase 2 — Desktop Application (`CHANGE-005`) on `feature/phase2-desktop-app`.
+- **Current Development Phase:** Phase 3 — Extended Desktop Automation & Workflows (`CHANGE-006`) on `feature/phase3-desktop-automation`.
 - **Target Development Hardware:** 16 GB RAM, dedicated NVIDIA GPU (8 GB VRAM) — CUDA acceleration verified (`large-v3-turbo`, `float16`, < 500 ms median STT latency), with automatic CPU `int8` (`base.en`) fallback preserved for CPU-only machines. Rust (`1.100.1`) and Visual Studio Build Tools are installed under `D:\DevTools`.
 - **Completed Functionality:**
   - Phase 0 foundation (`CHANGE-001`): Python 3.11 backend package (`infinity`), typed settings, Windows paths, rotating logging, CLI, developer scripts, Windows CI, and canonical documentation.
   - Phase 1 voice pipeline (`CHANGE-002`–`CHANGE-004`): Silero VAD + `faster-whisper` keyword-gated `"Hey Infinity"` / `"Infinity"` wake mode (with soft-H tolerance and stray-greeting resilience), optional custom `openWakeWord` ONNX support, `large-v3-turbo` CUDA STT, pre-wake preroll handoff, trailing-silence trimming, audio gain normalization, dynamic vocabulary `initial_prompt`, native-rate mic fallback, Push-to-Talk (`--ptt`), `--verbose` / `mic-test` diagnostics, flexible offline `CommandRouter`, compact/token `AppRegistry` resolution, and automated unit + real-model integration tests.
   - Phase 2 desktop application (`CHANGE-005`): Authenticated local FastAPI + WebSocket bridge (`127.0.0.1:0`, stdin bearer token, `Host` header & Tauri CORS checks), atomic `config.toml` writer, Standby-by-default voice lifecycle, Tauri 2 Rust shell with Windows Job Object sidecar cleanup, system tray, single-instance lock, autostart, React + TypeScript solid-color UI (Home, Voice Assistant, Settings with `FS-003` mic calibration, interactive Windows nudge window), and verified PyInstaller `--onedir` sidecar bundle (`367.9 MB`).
-- **Work in Progress:** Ready for user interactive walkthrough of `.\scripts\dev_desktop.ps1` and Phase 3 planning.
-- **Pending Functionality:** Phases 3–10 (Extended Desktop Automation & Workflows, Task Management & Sync, Gemini Agentic Intelligence, Activity Monitoring, Balanced Focus Manager, Sleep & Wellness, Advanced Agentic Capabilities, Release Packaging).
+  - Phase 3 desktop automation & workflows (`CHANGE-006`): Atomic `apps.toml` CRUD UI + live reload, on-demand Windows Start Menu/Store app discovery (`FS-004`), Chrome/Edge profile discovery & `--profile-directory` launching, Gmail `mail/u/N` shortcuts, safe file/folder operations & bookmarks (`automation.toml`), declarative multi-step verified workflows (`workflows.toml`, starter Placement Workspace template, real-time WebSocket step verification, voice/text workflow & shortcut commands), and full Automation & Workflows desktop UI (`AutomationPage.tsx`).
+- **Work in Progress:** Ready for PR review/merge of `feature/phase3-desktop-automation` and Phase 4 planning.
+- **Pending Functionality:** Phases 4–10 (Task Management & Sync, Gemini Agentic Intelligence, Activity Monitoring, Balanced Focus Manager, Sleep & Wellness, Advanced Agentic Capabilities, Release Packaging).
 - **Known Limitations:**
   - With CUDA + cuBLAS/cuDNN + `large-v3-turbo` + Piper + Silero VAD loaded simultaneously, host process RSS is ~1 GB (plus ~1.6 GB GPU VRAM); desktop launches in Standby by default (`auto_start_voice = false`) and users can select `cpu` in Settings for lower-RAM operation.
   - Packaged PyInstaller `--onedir` sidecar directory is ~368 MB due to bundled ONNX/CTranslate2/audio libraries; cold start to `INFINITY_READY` measured ~5.3 s (dev venv sidecar starts in ~1 s).
   - Default `"Hey Infinity"` wake activation runs via Silero VAD + `faster-whisper`; training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in `FUTURE_SCOPE.md` (`FS-001`).
-- **Next Planned Milestone:** Phase 3 — Extended Desktop Automation & Workflows.
+- **Next Planned Milestone:** Phase 4 — Task Management & Local-First Sync (SQLite + SQLAlchemy 2 + Alembic + optional Supabase Auth/RLS outbox sync).
 
 ---
 

@@ -46,9 +46,9 @@
 ## 2. Automation & Desktop Integration
 
 ### `FS-004` — Automatic Discovery of Installed Windows Applications
-- **Status:** Suggested
+- **Status:** Completed (`CHANGE-006`)
 - **Target Phase:** Phase 3 (Extended Automation)
-- **Description:** Scan Windows Start Menu shortcuts (`.lnk`) and installed Store apps (`Get-StartApps`) on demand to suggest entries for `%APPDATA%\Infinity\apps.toml` instead of requiring manual TOML edits.
+- **Description:** Implemented on-demand Windows Start Menu `.lnk` shortcut scanning (via `pywin32` `WScript.Shell`) and Microsoft Store AUMID discovery (`Get-StartApps`) in `backend/infinity/automation/app_discovery.py`, exposed via `GET /api/v1/apps/discover` and one-click import inside the Desktop Automation -> App Registry tab.
 
 ### `FS-005` — Teach-by-Demonstration Workflow Recording
 - **Status:** Experimental

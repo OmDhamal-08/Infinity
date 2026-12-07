@@ -76,6 +76,32 @@ _POLITE_SUFFIXES = (
     "thank you",
 )
 
+_RUN_WORKFLOW_RE = re.compile(
+    r"^(?:(?:run|start|launch|execute|open)\s+(?:the\s+|my\s+)?(?P<wf_before>.+?)\s+"
+    r"(?:workflow|workspace)|"
+    r"(?:run|start|launch|execute)\s+(?:the\s+|my\s+)?(?:workflow|workspace)\s+(?P<wf_after>.+))$"
+)
+_OPEN_GMAIL_INDEX_RE = re.compile(
+    r"^(?:open|launch|check)\s+(?:my\s+)?(?:gmail|email|mail)(?:\s+account)?\s+(?P<idx>\d+)$"
+)
+_OPEN_GMAIL_ALIAS_RE = re.compile(
+    r"^(?:open|launch|check)\s+(?:my\s+)?(?:(?P<alias>.+?)\s+)?"
+    r"(?:gmail|email|mail|inbox)(?:\s+account)?$"
+)
+_OPEN_PROFILE_RE = re.compile(
+    r"^(?:open(?:\s+up)?|launch|start(?:\s+up)?|switch\s+to)\s+(?:the\s+|my\s+)?"
+    r"(?:(?:(?P<browser_pre>chrome|edge)\s+profile\s+(?P<name_after>.+))|"
+    r"(?:(?P<name_before>.+?)\s+(?:(?P<browser_mid>chrome|edge)\s+)?profile)|"
+    r"(?:(?P<name_browser>.+?)\s+(?P<browser_end>chrome|edge)))$"
+)
+_OPEN_WEBSITE_RE = re.compile(
+    r"^(?:open|launch|go\s+to|visit)\s+(?:the\s+|my\s+)?(?P<site>.+?)\s+(?:website|site)$"
+)
+_OPEN_FOLDER_RE = re.compile(
+    r"^(?:open\s+(?:the\s+|my\s+)?(?:folder|directory)\s+(?P<folder_after>.+)|"
+    r"open\s+(?:the\s+|my\s+)?(?P<folder_before>.+?)\s+(?:folder|directory)|"
+    r"open\s+(?:the\s+|my\s+)?(?P<builtin>downloads|documents|desktop|pictures|music|videos))$"
+)
 _OPEN_APP_RE = re.compile(
     r"^(?:open(?:\s+up)?|launch|start(?:\s+up)?|run|bring\s+up|switch\s+to)\s+(?P<app>.+)$"
 )
@@ -216,6 +242,64 @@ class CommandRouter:
 
         if _SHUTDOWN_RE.match(normalized):
             return Intent(name="shutdown", raw_text=text)
+
+        wf_match = _RUN_WORKFLOW_RE.match(normalized)
+        if wf_match:
+            wf_name = (wf_match.group("wf_before") or wf_match.group("wf_after") or "").strip()
+            if wf_name:
+                return Intent(name="run_workflow", slots={"workflow": wf_name}, raw_text=text)
+
+        gmail_idx = _OPEN_GMAIL_INDEX_RE.match(normalized)
+        if gmail_idx:
+            return Intent(
+                name="open_gmail",
+                slots={"account_index": gmail_idx.group("idx")},
+                raw_text=text,
+            )
+
+        gmail_alias = _OPEN_GMAIL_ALIAS_RE.match(normalized)
+        if gmail_alias:
+            alias = (gmail_alias.group("alias") or "").strip()
+            slots = {"shortcut": alias} if alias else {}
+            return Intent(name="open_gmail", slots=slots, raw_text=text)
+
+        profile_match = _OPEN_PROFILE_RE.match(normalized)
+        if profile_match:
+            prof_name = (
+                profile_match.group("name_after")
+                or profile_match.group("name_before")
+                or profile_match.group("name_browser")
+                or ""
+            ).strip()
+            browser = (
+                profile_match.group("browser_pre")
+                or profile_match.group("browser_mid")
+                or profile_match.group("browser_end")
+                or ""
+            ).strip()
+            # Keep "open google chrome", "open microsoft edge", and "open up chrome" as apps.
+            if prof_name and prof_name not in {"google", "microsoft", "up"}:
+                p_slots = {"query": prof_name}
+                if browser:
+                    p_slots["browser"] = browser
+                return Intent(name="open_profile", slots=p_slots, raw_text=text)
+
+        website_match = _OPEN_WEBSITE_RE.match(normalized)
+        if website_match:
+            site = website_match.group("site").strip()
+            if site:
+                return Intent(name="open_website", slots={"query": site}, raw_text=text)
+
+        folder_match = _OPEN_FOLDER_RE.match(normalized)
+        if folder_match:
+            folder_target = (
+                folder_match.group("folder_after")
+                or folder_match.group("folder_before")
+                or folder_match.group("builtin")
+                or ""
+            ).strip()
+            if folder_target:
+                return Intent(name="open_folder", slots={"path": folder_target}, raw_text=text)
 
         match = _OPEN_APP_RE.match(normalized)
         if match:

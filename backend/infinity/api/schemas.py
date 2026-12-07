@@ -6,6 +6,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from infinity.automation.app_discovery import DiscoveredApp
+from infinity.automation.automation_store import FolderBookmark, GmailShortcut, WebsiteBookmark
+from infinity.automation.browser_controller import BrowserKind, BrowserProfile
+from infinity.automation.workflow_engine import (
+    WorkflowDefinition,
+    WorkflowRunResult,
+    WorkflowStep,
+)
+
 VoiceLifecycleStatus = Literal[
     "standby",
     "loading",
@@ -87,7 +96,129 @@ class AppInfo(BaseModel):
     aliases: list[str]
     category: Literal["productive", "learning", "entertainment", "neutral", "unknown"]
     launch_type: Literal["exe", "aumid", "uri"]
+    target: str = ""
+    args: list[str] = Field(default_factory=list)
     automation_allowed: bool
+    verify: Literal["process", "none"] = "process"
+    source: Literal["default", "user"] = "default"
+    is_override: bool = False
+
+
+class AppUpsertRequest(BaseModel):
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    category: Literal["productive", "learning", "entertainment", "neutral", "unknown"] = "unknown"
+    launch_type: Literal["exe", "aumid", "uri"] = "exe"
+    target: str = Field(min_length=1)
+    args: list[str] = Field(default_factory=list)
+    automation_allowed: bool = True
+    verify: Literal["process", "none"] = "process"
+
+
+class DeleteResponse(BaseModel):
+    deleted: bool
+    message: str
+
+
+class ActionResultResponse(BaseModel):
+    success: bool
+    message: str
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class ShortcutsResponse(BaseModel):
+    gmail_shortcuts: list[GmailShortcut]
+    website_bookmarks: list[WebsiteBookmark] = Field(default_factory=list)
+    folder_bookmarks: list[FolderBookmark]
+
+
+class GmailShortcutUpsertRequest(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    browser: BrowserKind = "chrome"
+    profile_directory: str | None = None
+    account_index: int = Field(default=0, ge=0, le=20)
+
+
+class WebsiteBookmarkUpsertRequest(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    url: str = Field(min_length=1)
+    browser: BrowserKind = "chrome"
+    profile_directory: str | None = None
+
+
+class OpenBrowserProfileRequest(BaseModel):
+    browser: BrowserKind = "chrome"
+    profile_directory: str | None = None
+    open_gmail: bool = False
+    account_index: int = Field(default=0, ge=0, le=20)
+
+
+class FolderBookmarkUpsertRequest(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    path: str = Field(min_length=1)
+
+
+class WorkflowUpsertRequest(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    description: str = ""
+    stop_on_error: bool = True
+    steps: list[WorkflowStep] = Field(min_length=1, max_length=30)
+
+
+class PlacementTemplateRequest(BaseModel):
+    profile_directory: str | None = "Default"
+    gmail_account_index: int = Field(default=0, ge=0, le=20)
+    workspace_folder: str = "Documents"
+
+
+__all__ = [
+    "ActionResultResponse",
+    "ActivityItem",
+    "AppInfo",
+    "AppUpsertRequest",
+    "AudioDeviceInfo",
+    "BrowserProfile",
+    "CommandRequest",
+    "CommandResponse",
+    "DeleteResponse",
+    "DesktopSettingsPatch",
+    "DesktopSettingsView",
+    "DiscoveredApp",
+    "FolderBookmark",
+    "FolderBookmarkUpsertRequest",
+    "GmailShortcut",
+    "GmailShortcutUpsertRequest",
+    "HealthResponse",
+    "MicTestRequest",
+    "MicTestResponse",
+    "ModelDownloadResponse",
+    "ModelsStatusResponse",
+    "OpenBrowserProfileRequest",
+    "PlacementTemplateRequest",
+    "SettingsPatchRequest",
+    "SettingsResponse",
+    "ShortcutsResponse",
+    "ShutdownResponse",
+    "StatusResponse",
+    "VoiceActionResponse",
+    "VoiceLifecycleStatus",
+    "VoiceSettingsPatch",
+    "VoiceSettingsView",
+    "VoiceStateResponse",
+    "WebsiteBookmark",
+    "WebsiteBookmarkUpsertRequest",
+    "WorkflowDefinition",
+    "WorkflowRunResult",
+    "WorkflowUpsertRequest",
+]
 
 
 class AudioDeviceInfo(BaseModel):

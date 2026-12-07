@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from infinity.automation.browser_controller import BrowserKind
+from infinity.automation.target_resolver import TargetKind, TargetResolver
 from infinity.core.command_router import CommandRouter
 from infinity.core.events import COMMAND_COMPLETED, COMMAND_RECEIVED, EventBus
 from infinity.core.intents import CommandResult
@@ -12,7 +14,8 @@ from infinity.core.tool_registry import ToolRegistry
 logger = logging.getLogger("infinity.core.assistant")
 
 _HELP_MESSAGE = (
-    "I can open applications like Notepad, Calculator, VS Code, Chrome, or Settings, "
+    "I can open applications, Chrome or Edge profiles by name, Gmail accounts, "
+    "website bookmarks, folders, and saved workspace workflows, "
     "tell you the current time or date, pause listening, or shut down."
 )
 
@@ -25,10 +28,13 @@ class Assistant:
         router: CommandRouter,
         registry: ToolRegistry,
         events: EventBus,
+        *,
+        resolver: TargetResolver | None = None,
     ) -> None:
         self._router = router
         self._registry = registry
         self._events = events
+        self._resolver = resolver
 
     def handle_text(self, text: str) -> CommandResult:
         """Process a user text utterance and return a CommandResult."""
@@ -91,7 +97,10 @@ class Assistant:
             )
 
         if intent_name == "open_app":
-            tool_res = self._registry.invoke("open_application", {"app_name": slots.get("app", "")})
+            query = slots.get("app", "")
+            if self._resolver is not None:
+                return self._dispatch_resolved(query)
+            tool_res = self._registry.invoke("open_application", {"app_name": query})
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
@@ -99,8 +108,110 @@ class Assistant:
                 data=tool_res.data,
             )
 
+        if intent_name == "open_profile":
+            query = slots.get("query", "")
+            raw_browser = slots.get("browser", "")
+            browser_hint: BrowserKind | None = (
+                raw_browser if raw_browser in ("chrome", "edge") else None  # type: ignore[assignment]
+            )
+            if self._resolver is not None:
+                return self._dispatch_resolved(
+                    query,
+                    hint="browser_profile",
+                    browser_hint=browser_hint,
+                )
+            tool_res = self._registry.invoke(
+                "open_browser_profile",
+                {"browser": browser_hint or "chrome", "profile_directory": query},
+            )
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="open_profile",
+                data=tool_res.data,
+            )
+
+        if intent_name == "open_website":
+            query = slots.get("query", "")
+            if self._resolver is not None:
+                return self._dispatch_resolved(query, hint="website")
+            tool_res = self._registry.invoke("open_url", {"url": query})
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="open_website",
+                data=tool_res.data,
+            )
+
+        if intent_name == "run_workflow":
+            tool_res = self._registry.invoke(
+                "run_workflow",
+                {"workflow": slots.get("workflow", "")},
+            )
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="run_workflow",
+                data=tool_res.data,
+            )
+
+        if intent_name == "open_gmail":
+            params: dict[str, object] = {}
+            if "account_index" in slots:
+                params["account_index"] = int(slots["account_index"])
+            elif "shortcut" in slots:
+                params["shortcut_name"] = slots["shortcut"]
+            tool_res = self._registry.invoke("open_gmail_account", params)
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="open_gmail",
+                data=tool_res.data,
+            )
+
+        if intent_name == "open_folder":
+            tool_res = self._registry.invoke("open_folder", {"path": slots.get("path", "")})
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="open_folder",
+                data=tool_res.data,
+            )
+
         return CommandResult(
             success=False,
             message="Sorry, I can't do that yet.",
             intent="unknown",
+        )
+
+    def _dispatch_resolved(
+        self,
+        query: str,
+        *,
+        hint: TargetKind | None = None,
+        browser_hint: BrowserKind | None = None,
+    ) -> CommandResult:
+        assert self._resolver is not None
+        outcome = self._resolver.resolve(query, hint=hint, browser_hint=browser_hint)
+        if outcome.status != "matched" or outcome.target is None:
+            fallback_intent = (
+                "open_profile"
+                if hint == "browser_profile"
+                else "open_website"
+                if hint == "website"
+                else "open_app"
+            )
+            return CommandResult(
+                success=False,
+                message=outcome.message,
+                intent=fallback_intent,
+                data={"candidates": [c.model_dump() for c in outcome.candidates]},
+            )
+        target = outcome.target
+        tool_res = self._registry.invoke(target.tool_name, target.tool_params)
+        return CommandResult(
+            success=tool_res.success,
+            message=tool_res.message,
+            intent=target.intent,
+            data={**tool_res.data, "resolved_kind": target.kind, "resolved_name": target.name},
         )

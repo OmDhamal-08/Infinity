@@ -15,29 +15,49 @@ import numpy as np
 
 from infinity import APP_NAME, __version__
 from infinity.api.schemas import (
+    ActionResultResponse,
     ActivityItem,
     AppInfo,
+    AppUpsertRequest,
     AudioDeviceInfo,
     CommandResponse,
+    DeleteResponse,
     DesktopSettingsView,
+    FolderBookmarkUpsertRequest,
+    GmailShortcutUpsertRequest,
     HealthResponse,
     MicTestResponse,
     ModelDownloadResponse,
     ModelsStatusResponse,
+    OpenBrowserProfileRequest,
+    PlacementTemplateRequest,
     SettingsPatchRequest,
     SettingsResponse,
+    ShortcutsResponse,
     StatusResponse,
     VoiceActionResponse,
     VoiceLifecycleStatus,
     VoiceSettingsView,
     VoiceStateResponse,
+    WebsiteBookmarkUpsertRequest,
+    WorkflowUpsertRequest,
 )
-from infinity.automation.app_registry import AppRegistry, load_app_registry
+from infinity.automation.app_controller import AppController
+from infinity.automation.app_discovery import DiscoveredApp, discover_installed_apps
+from infinity.automation.app_registry import AppEntry, load_app_registry
+from infinity.automation.automation_store import FolderBookmark, GmailShortcut, WebsiteBookmark
+from infinity.automation.browser_controller import (
+    BrowserController,
+    BrowserProfile,
+    discover_browser_profiles,
+)
+from infinity.automation.file_controller import FileController
+from infinity.automation.workflow_engine import WorkflowDefinition, WorkflowRunResult
 from infinity.config.paths import resolve_config_file
 from infinity.config.settings import Settings
 from infinity.config.writer import update_config_file
 from infinity.core.assistant import Assistant
-from infinity.core.bootstrap import build_assistant, build_voice_manager
+from infinity.core.bootstrap import build_core_components, build_voice_manager
 from infinity.core.events import (
     SETTINGS_UPDATED,
     VOICE_RESPONSE,
@@ -196,16 +216,42 @@ class BackendRuntime:
         voice_factory: VoiceFactory | None = None,
         mic_test_runner: MicTestRunner | None = None,
         device_lister: DeviceLister | None = None,
+        app_controller: AppController | None = None,
+        browser_controller: BrowserController | None = None,
+        file_controller: FileController | None = None,
+        app_discoverer: Callable[[set[str], bool], list[DiscoveredApp]] | None = None,
+        profile_discoverer: Callable[[], list[BrowserProfile]] | None = None,
         on_shutdown_requested: Callable[[], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self._started_at = time.monotonic()
         self._settings = settings
-        self._assistant, self._events = build_assistant(settings, events=events)
-        self._app_registry: AppRegistry = load_app_registry(settings.resolved_apps_file)
+        resolved_profile_discoverer = profile_discoverer or discover_browser_profiles
+        components = build_core_components(
+            settings,
+            events=events,
+            app_controller=app_controller,
+            browser_controller=browser_controller,
+            file_controller=file_controller,
+            profile_discoverer=resolved_profile_discoverer,
+        )
+        self._assistant = components.assistant
+        self._events = components.events
+        self._app_store = components.app_store
+        self._automation_store = components.automation_store
+        self._browser_controller = components.browser_controller
+        self._file_controller = components.file_controller
+        self._workflow_store = components.workflow_store
+        self._workflow_engine = components.workflow_engine
         self._voice_factory = voice_factory or _default_voice_factory
         self._mic_test_runner = mic_test_runner or _default_mic_test_runner
         self._device_lister = device_lister or list_input_devices
+        self._app_discoverer = app_discoverer or (
+            lambda registered, include_store: discover_installed_apps(
+                registered, include_store=include_store
+            )
+        )
+        self._profile_discoverer = resolved_profile_discoverer
         self._on_shutdown_requested = on_shutdown_requested
 
         self._voice_manager: ManagedVoiceProtocol | None = None
@@ -398,18 +444,210 @@ class BackendRuntime:
         }
 
     def list_apps(self) -> list[AppInfo]:
-        with self._lock:
-            entries = self._app_registry.entries()
+        records = self._app_store.list_records()
         return [
             AppInfo(
-                name=entry.name,
-                aliases=list(entry.aliases),
-                category=entry.category,
-                launch_type=entry.launch_type,
-                automation_allowed=entry.automation_allowed,
+                name=rec.name,
+                aliases=list(rec.aliases),
+                category=rec.category,
+                launch_type=rec.launch_type,
+                target=rec.target,
+                args=list(rec.args),
+                automation_allowed=rec.automation_allowed,
+                verify=rec.verify,
+                source=rec.source,
+                is_override=rec.is_override,
             )
-            for entry in entries
+            for rec in records
         ]
+
+    def upsert_app(self, req: AppUpsertRequest) -> AppInfo:
+        rec = self._app_store.upsert_app(AppEntry.model_validate(req.model_dump()))
+        return AppInfo(
+            name=rec.name,
+            aliases=list(rec.aliases),
+            category=rec.category,
+            launch_type=rec.launch_type,
+            target=rec.target,
+            args=list(rec.args),
+            automation_allowed=rec.automation_allowed,
+            verify=rec.verify,
+            source=rec.source,
+            is_override=rec.is_override,
+        )
+
+    def delete_app(self, name: str) -> DeleteResponse:
+        removed = self._app_store.delete_user_app(name)
+        msg = f"Removed custom entry for '{name}'." if removed else f"App '{name}' not found."
+        return DeleteResponse(deleted=removed, message=msg)
+
+    def discover_apps(self, *, include_store: bool = True) -> list[DiscoveredApp]:
+        registered = {name.lower() for name in self._app_store.names()}
+        return self._app_discoverer(registered, include_store)
+
+    def list_browser_profiles(self) -> list[BrowserProfile]:
+        return self._profile_discoverer()
+
+    def open_browser_profile(self, req: OpenBrowserProfileRequest) -> ActionResultResponse:
+        if req.open_gmail:
+            res = self._browser_controller.open_gmail(
+                account_index=req.account_index,
+                browser=req.browser,
+                profile_directory=req.profile_directory,
+            )
+        else:
+            res = self._browser_controller.open_profile(
+                req.browser,
+                profile_directory=req.profile_directory,
+            )
+        return ActionResultResponse(success=res.success, message=res.message, data=res.model_dump())
+
+    def list_shortcuts(self) -> ShortcutsResponse:
+        return ShortcutsResponse(
+            gmail_shortcuts=self._automation_store.list_gmail_shortcuts(),
+            website_bookmarks=self._automation_store.list_website_bookmarks(),
+            folder_bookmarks=self._automation_store.list_folder_bookmarks(),
+        )
+
+    def upsert_website_bookmark(self, req: WebsiteBookmarkUpsertRequest) -> WebsiteBookmark:
+        return self._automation_store.upsert_website_bookmark(
+            bookmark_id=req.id,
+            name=req.name,
+            aliases=req.aliases,
+            url=req.url,
+            browser=req.browser,
+            profile_directory=req.profile_directory,
+        )
+
+    def delete_website_bookmark(self, bookmark_id: str) -> DeleteResponse:
+        removed = self._automation_store.delete_website_bookmark(bookmark_id)
+        msg = (
+            "Website bookmark deleted."
+            if removed
+            else f"Website bookmark '{bookmark_id}' not found."
+        )
+        return DeleteResponse(deleted=removed, message=msg)
+
+    def open_website_bookmark(self, bookmark_id: str) -> ActionResultResponse:
+        bookmark = self._automation_store.get_website_bookmark(bookmark_id)
+        if bookmark is None:
+            return ActionResultResponse(
+                success=False,
+                message=f"Website bookmark '{bookmark_id}' not found.",
+            )
+        res = self._browser_controller.open_profile(
+            bookmark.browser,
+            profile_directory=bookmark.profile_directory,
+            urls=[bookmark.url],
+        )
+        msg = f"Opened {bookmark.name}." if res.success else res.message
+        return ActionResultResponse(success=res.success, message=msg, data=res.model_dump())
+
+    def upsert_gmail_shortcut(self, req: GmailShortcutUpsertRequest) -> GmailShortcut:
+        return self._automation_store.upsert_gmail_shortcut(
+            shortcut_id=req.id,
+            name=req.name,
+            aliases=req.aliases,
+            browser=req.browser,
+            profile_directory=req.profile_directory,
+            account_index=req.account_index,
+        )
+
+    def delete_gmail_shortcut(self, shortcut_id: str) -> DeleteResponse:
+        removed = self._automation_store.delete_gmail_shortcut(shortcut_id)
+        msg = "Gmail shortcut deleted." if removed else f"Gmail shortcut '{shortcut_id}' not found."
+        return DeleteResponse(deleted=removed, message=msg)
+
+    def open_gmail_shortcut(self, shortcut_id: str) -> ActionResultResponse:
+        shortcut = self._automation_store.get_gmail_shortcut(shortcut_id)
+        if shortcut is None:
+            return ActionResultResponse(
+                success=False,
+                message=f"Gmail shortcut '{shortcut_id}' not found.",
+            )
+        res = self._browser_controller.open_gmail(
+            account_index=shortcut.account_index,
+            browser=shortcut.browser,
+            profile_directory=shortcut.profile_directory,
+        )
+        msg = f"Opened {shortcut.name}." if res.success else res.message
+        return ActionResultResponse(success=res.success, message=msg, data=res.model_dump())
+
+    def upsert_folder_bookmark(self, req: FolderBookmarkUpsertRequest) -> FolderBookmark:
+        return self._automation_store.upsert_folder_bookmark(
+            bookmark_id=req.id,
+            name=req.name,
+            aliases=req.aliases,
+            path=req.path,
+        )
+
+    def delete_folder_bookmark(self, bookmark_id: str) -> DeleteResponse:
+        removed = self._automation_store.delete_folder_bookmark(bookmark_id)
+        msg = (
+            "Folder bookmark deleted." if removed else f"Folder bookmark '{bookmark_id}' not found."
+        )
+        return DeleteResponse(deleted=removed, message=msg)
+
+    def open_folder_bookmark(self, bookmark_id: str) -> ActionResultResponse:
+        bookmark = self._automation_store.get_folder_bookmark(bookmark_id)
+        if bookmark is None:
+            return ActionResultResponse(
+                success=False,
+                message=f"Folder bookmark '{bookmark_id}' not found.",
+            )
+        res = self._file_controller.open_folder(
+            bookmark.path,
+            bookmarks=self._automation_store.folder_bookmark_map(),
+        )
+        return ActionResultResponse(success=res.success, message=res.message, data=res.model_dump())
+
+    def list_workflows(self) -> list[WorkflowDefinition]:
+        return self._workflow_store.list_workflows()
+
+    def upsert_workflow(self, req: WorkflowUpsertRequest) -> WorkflowDefinition:
+        wf = WorkflowDefinition(
+            id=req.id or req.name.lower().replace(" ", "-"),
+            name=req.name,
+            aliases=req.aliases,
+            description=req.description,
+            stop_on_error=req.stop_on_error,
+            steps=req.steps,
+        )
+        return self._workflow_store.upsert_workflow(wf)
+
+    def delete_workflow(self, workflow_id: str) -> DeleteResponse:
+        removed = self._workflow_store.delete_workflow(workflow_id)
+        msg = "Workflow deleted." if removed else f"Workflow '{workflow_id}' not found."
+        return DeleteResponse(deleted=removed, message=msg)
+
+    def create_placement_template(self, req: PlacementTemplateRequest) -> WorkflowDefinition:
+        return self._workflow_store.create_placement_template(
+            profile_directory=req.profile_directory,
+            gmail_account_index=req.gmail_account_index,
+            workspace_folder=req.workspace_folder,
+        )
+
+    def run_workflow(self, workflow_id: str) -> WorkflowRunResult:
+        workflow = self._workflow_store.get_workflow(workflow_id)
+        if workflow is None:
+            raise KeyError(f"Workflow '{workflow_id}' not found.")
+        run_res = self._workflow_engine.run(workflow)
+        item = ActivityItem(
+            id=uuid.uuid4().hex[:12],
+            timestamp=datetime.now(UTC).isoformat(),
+            source="system",
+            input_text=f"Workflow: {workflow.name}",
+            response_text=run_res.message,
+            intent="run_workflow",
+            success=run_res.success,
+        )
+        with self._lock:
+            self._activity.appendleft(item)
+        self._events.publish(
+            VOICE_RESPONSE,
+            {"message": run_res.message, "activity": item.model_dump()},
+        )
+        return run_res
 
     def list_devices(self) -> list[AudioDeviceInfo]:
         devices = self._device_lister()
@@ -665,7 +903,9 @@ class BackendRuntime:
 
         with self._lock:
             self._settings = updated_settings
-            self._app_registry = load_app_registry(updated_settings.resolved_apps_file)
+            self._app_store.reload()
+            self._automation_store.reload()
+            self._workflow_store.reload()
             voice_active = self._voice_status not in {"standby", "stopped", "error"}
 
         response = self.settings_view(restart_required_for_voice=voice_changed and voice_active)

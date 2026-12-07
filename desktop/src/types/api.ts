@@ -67,12 +67,188 @@ export interface CommandResponse {
   data: Record<string, unknown>;
 }
 
+export type BrowserKind = "chrome" | "edge";
+
 export interface AppInfo {
   name: string;
   aliases: string[];
   category: "productive" | "learning" | "entertainment" | "neutral" | "unknown";
   launch_type: "exe" | "aumid" | "uri";
+  target?: string;
+  args?: string[];
   automation_allowed: boolean;
+  verify?: "process" | "none";
+  source?: "default" | "user";
+  is_override?: boolean;
+}
+
+export interface AppUpsertRequest {
+  name: string;
+  aliases?: string[];
+  category?: "productive" | "learning" | "entertainment" | "neutral" | "unknown";
+  launch_type: "exe" | "aumid" | "uri";
+  target: string;
+  args?: string[];
+  automation_allowed?: boolean;
+  verify?: "process" | "none";
+}
+
+export interface DeleteResponse {
+  deleted: boolean;
+  message: string;
+}
+
+export interface ActionResultResponse {
+  success: boolean;
+  message: string;
+  data: Record<string, unknown>;
+}
+
+export interface DiscoveredApp {
+  name: string;
+  launch_type: "exe" | "aumid";
+  target: string;
+  source: "start_menu" | "store";
+  already_registered: boolean;
+}
+
+export interface BrowserProfile {
+  browser: BrowserKind;
+  directory: string;
+  display_name: string;
+  email: string | null;
+}
+
+export interface GmailShortcut {
+  id: string;
+  name: string;
+  aliases: string[];
+  browser: BrowserKind;
+  profile_directory: string | null;
+  account_index: number;
+}
+
+export interface WebsiteBookmark {
+  id: string;
+  name: string;
+  aliases: string[];
+  url: string;
+  browser: BrowserKind;
+  profile_directory: string | null;
+}
+
+export interface FolderBookmark {
+  id: string;
+  name: string;
+  aliases: string[];
+  path: string;
+}
+
+export interface ShortcutsResponse {
+  gmail_shortcuts: GmailShortcut[];
+  website_bookmarks: WebsiteBookmark[];
+  folder_bookmarks: FolderBookmark[];
+}
+
+export interface GmailShortcutUpsertRequest {
+  id?: string;
+  name: string;
+  aliases?: string[];
+  browser: BrowserKind;
+  profile_directory?: string | null;
+  account_index: number;
+}
+
+export interface WebsiteBookmarkUpsertRequest {
+  id?: string;
+  name: string;
+  aliases?: string[];
+  url: string;
+  browser: BrowserKind;
+  profile_directory?: string | null;
+}
+
+export interface OpenBrowserProfileRequest {
+  browser: BrowserKind;
+  profile_directory?: string | null;
+  open_gmail?: boolean;
+  account_index?: number;
+}
+
+export interface FolderBookmarkUpsertRequest {
+  id?: string;
+  name: string;
+  aliases?: string[];
+  path: string;
+}
+
+export type WorkflowStep =
+  | { type: "open_app"; app_name: string; label?: string | null }
+  | {
+      type: "open_browser_profile";
+      browser: BrowserKind;
+      profile_directory?: string | null;
+      urls: string[];
+      label?: string | null;
+    }
+  | {
+      type: "open_gmail";
+      account_index: number;
+      browser: BrowserKind;
+      profile_directory?: string | null;
+      label?: string | null;
+    }
+  | { type: "open_folder"; path: string; label?: string | null }
+  | { type: "open_file"; path: string; label?: string | null }
+  | { type: "wait"; seconds: number; label?: string | null };
+
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  aliases: string[];
+  description: string;
+  stop_on_error: boolean;
+  steps: WorkflowStep[];
+}
+
+export interface WorkflowUpsertRequest {
+  id?: string;
+  name: string;
+  aliases?: string[];
+  description?: string;
+  stop_on_error?: boolean;
+  steps: WorkflowStep[];
+}
+
+export interface PlacementTemplateRequest {
+  profile_directory?: string | null;
+  gmail_account_index?: number;
+  workspace_folder?: string;
+}
+
+export interface WorkflowStepResult {
+  index: number;
+  type: string;
+  label: string;
+  status: "passed" | "failed" | "skipped";
+  verified: boolean;
+  message: string;
+  duration_ms: number;
+}
+
+export interface WorkflowRunResult {
+  run_id: string;
+  workflow_id: string;
+  workflow_name: string;
+  success: boolean;
+  message: string;
+  started_at: string;
+  finished_at: string;
+  total_steps: number;
+  passed_steps: number;
+  failed_steps: number;
+  skipped_steps: number;
+  steps: WorkflowStepResult[];
 }
 
 export interface AudioDeviceInfo {
