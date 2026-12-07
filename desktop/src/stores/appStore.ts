@@ -11,14 +11,29 @@ import { InfinityEventSocket } from "@/lib/ws";
 import type {
   ActivityItem,
   AppInfo,
+  AppUpsertRequest,
   AudioDeviceInfo,
+  BrowserProfile,
+  DiscoveredApp,
+  FolderBookmark,
+  FolderBookmarkUpsertRequest,
+  GmailShortcut,
+  GmailShortcutUpsertRequest,
   LiveTranscript,
   MicTestResponse,
+  OpenBrowserProfileRequest,
+  PlacementTemplateRequest,
   SettingsPatchRequest,
   SettingsResponse,
   StatusResponse,
   VoiceLifecycleStatus,
   VoiceStateResponse,
+  WebsiteBookmark,
+  WebsiteBookmarkUpsertRequest,
+  WorkflowDefinition,
+  WorkflowRunResult,
+  WorkflowStepResult,
+  WorkflowUpsertRequest,
   WsEnvelope,
 } from "@/types/api";
 
@@ -43,6 +58,16 @@ interface AppStore {
   voice: VoiceStateResponse | null;
   settings: SettingsResponse | null;
   apps: AppInfo[];
+  discoveredApps: DiscoveredApp[];
+  discoverBusy: boolean;
+  browserProfiles: BrowserProfile[];
+  gmailShortcuts: GmailShortcut[];
+  websiteBookmarks: WebsiteBookmark[];
+  folderBookmarks: FolderBookmark[];
+  workflows: WorkflowDefinition[];
+  workflowRunningId: string | null;
+  liveWorkflowSteps: WorkflowStepResult[];
+  lastWorkflowRun: WorkflowRunResult | null;
   devices: AudioDeviceInfo[];
   activity: ActivityItem[];
   liveTranscripts: LiveTranscript[];
@@ -59,7 +84,26 @@ interface AppStore {
   clearNotice: () => void;
   initialize: () => Promise<void>;
   refreshStatus: () => Promise<void>;
+  refreshAutomation: () => Promise<void>;
   refreshDevices: () => Promise<void>;
+  saveApp: (req: AppUpsertRequest) => Promise<void>;
+  removeApp: (name: string) => Promise<void>;
+  scanInstalledApps: () => Promise<void>;
+  saveGmailShortcut: (req: GmailShortcutUpsertRequest) => Promise<void>;
+  removeGmailShortcut: (id: string) => Promise<void>;
+  launchGmailShortcut: (id: string) => Promise<void>;
+  saveWebsiteBookmark: (req: WebsiteBookmarkUpsertRequest) => Promise<void>;
+  removeWebsiteBookmark: (id: string) => Promise<void>;
+  launchWebsiteBookmark: (id: string) => Promise<void>;
+  launchBrowserProfile: (req: OpenBrowserProfileRequest) => Promise<void>;
+  refreshBrowserProfiles: () => Promise<void>;
+  saveFolderBookmark: (req: FolderBookmarkUpsertRequest) => Promise<void>;
+  removeFolderBookmark: (id: string) => Promise<void>;
+  launchFolderBookmark: (id: string) => Promise<void>;
+  saveWorkflow: (req: WorkflowUpsertRequest) => Promise<void>;
+  removeWorkflow: (id: string) => Promise<void>;
+  installPlacementTemplate: (req?: PlacementTemplateRequest) => Promise<void>;
+  executeWorkflow: (id: string) => Promise<void>;
   sendCommand: (text: string, speak?: boolean) => Promise<void>;
   startVoice: () => Promise<void>;
   stopVoice: () => Promise<void>;
@@ -95,6 +139,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
   voice: null,
   settings: null,
   apps: [],
+  discoveredApps: [],
+  discoverBusy: false,
+  browserProfiles: [],
+  gmailShortcuts: [],
+  websiteBookmarks: [],
+  folderBookmarks: [],
+  workflows: [],
+  workflowRunningId: null,
+  liveWorkflowSteps: [],
+  lastWorkflowRun: null,
   devices: [],
   activity: [],
   liveTranscripts: [],
@@ -115,12 +169,28 @@ export const useAppStore = create<AppStore>((set, get) => ({
     try {
       const conn = await getBackendConnection();
       const client = new InfinityApiClient(conn);
-      const [status, settings, apps, devices, autostartEnabled] = await Promise.all([
+      const [
+        status,
+        settings,
+        apps,
+        devices,
+        autostartEnabled,
+        workflows,
+        shortcuts,
+        browserProfiles,
+      ] = await Promise.all([
         client.getStatus(),
         client.getSettings(),
         client.getApps(),
         client.getAudioDevices().catch(() => [] as AudioDeviceInfo[]),
         getAutostartEnabled().catch(() => false),
+        client.getWorkflows().catch(() => [] as WorkflowDefinition[]),
+        client.getShortcuts().catch(() => ({
+          gmail_shortcuts: [] as GmailShortcut[],
+          website_bookmarks: [] as WebsiteBookmark[],
+          folder_bookmarks: [] as FolderBookmark[],
+        })),
+        client.getBrowserProfiles().catch(() => [] as BrowserProfile[]),
       ]);
 
       applyThemeClass(settings.desktop.theme);
@@ -133,6 +203,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
         settings,
         apps,
         devices,
+        workflows,
+        gmailShortcuts: shortcuts.gmail_shortcuts,
+        websiteBookmarks: shortcuts.website_bookmarks ?? [],
+        folderBookmarks: shortcuts.folder_bookmarks,
+        browserProfiles,
         activity: status.recent_activity,
         autostartEnabled,
         connectionStatus: "connected",
@@ -176,6 +251,265 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!client) return;
     const status = await client.getStatus();
     set({ status, voice: status.voice, activity: status.recent_activity });
+  },
+
+  refreshAutomation: async () => {
+    const client = get().client;
+    if (!client) return;
+    const [apps, workflows, shortcuts, browserProfiles] = await Promise.all([
+      client.getApps(),
+      client.getWorkflows(),
+      client.getShortcuts(),
+      client.getBrowserProfiles().catch(() => [] as BrowserProfile[]),
+    ]);
+    set({
+      apps,
+      workflows,
+      gmailShortcuts: shortcuts.gmail_shortcuts,
+      websiteBookmarks: shortcuts.website_bookmarks ?? [],
+      folderBookmarks: shortcuts.folder_bookmarks,
+      browserProfiles,
+    });
+  },
+
+  refreshBrowserProfiles: async () => {
+    const client = get().client;
+    if (!client) return;
+    const browserProfiles = await client.getBrowserProfiles();
+    set({
+      browserProfiles,
+      notice: { kind: "info", text: `Refreshed ${browserProfiles.length} browser profile(s).` },
+    });
+  },
+
+  launchBrowserProfile: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    const res = await client.openBrowserProfile(req);
+    set({ notice: { kind: res.success ? "success" : "error", text: res.message } });
+  },
+
+  saveWebsiteBookmark: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.upsertWebsiteBookmark(req);
+      const shortcuts = await client.getShortcuts();
+      set({
+        websiteBookmarks: shortcuts.website_bookmarks ?? [],
+        notice: { kind: "success", text: `Saved website bookmark "${req.name}".` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to save website bookmark.",
+        },
+      });
+    }
+  },
+
+  removeWebsiteBookmark: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    await client.deleteWebsiteBookmark(id);
+    const shortcuts = await client.getShortcuts();
+    set({ websiteBookmarks: shortcuts.website_bookmarks ?? [] });
+  },
+
+  launchWebsiteBookmark: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    const res = await client.openWebsiteBookmark(id);
+    set({ notice: { kind: res.success ? "success" : "error", text: res.message } });
+  },
+
+  saveApp: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.upsertApp(req);
+      const apps = await client.getApps();
+      set({ apps, notice: { kind: "success", text: `Saved app "${req.name}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to save application.",
+        },
+      });
+    }
+  },
+
+  removeApp: async (name) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const res = await client.deleteApp(name);
+      const apps = await client.getApps();
+      set({ apps, notice: { kind: "info", text: res.message } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to remove application.",
+        },
+      });
+    }
+  },
+
+  scanInstalledApps: async () => {
+    const client = get().client;
+    if (!client) return;
+    set({ discoverBusy: true, notice: null });
+    try {
+      const discoveredApps = await client.discoverApps(true);
+      set({
+        discoveredApps,
+        notice: { kind: "info", text: `Found ${discoveredApps.length} installed app(s).` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "App discovery failed.",
+        },
+      });
+    } finally {
+      set({ discoverBusy: false });
+    }
+  },
+
+  saveGmailShortcut: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.upsertGmailShortcut(req);
+      const shortcuts = await client.getShortcuts();
+      set({
+        gmailShortcuts: shortcuts.gmail_shortcuts,
+        notice: { kind: "success", text: `Saved Gmail shortcut "${req.name}".` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to save Gmail shortcut.",
+        },
+      });
+    }
+  },
+
+  removeGmailShortcut: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    await client.deleteGmailShortcut(id);
+    const shortcuts = await client.getShortcuts();
+    set({ gmailShortcuts: shortcuts.gmail_shortcuts });
+  },
+
+  launchGmailShortcut: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    const res = await client.openGmailShortcut(id);
+    set({ notice: { kind: res.success ? "success" : "error", text: res.message } });
+  },
+
+  saveFolderBookmark: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.upsertFolderBookmark(req);
+      const shortcuts = await client.getShortcuts();
+      set({
+        folderBookmarks: shortcuts.folder_bookmarks,
+        notice: { kind: "success", text: `Saved folder bookmark "${req.name}".` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to save folder bookmark.",
+        },
+      });
+    }
+  },
+
+  removeFolderBookmark: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    await client.deleteFolderBookmark(id);
+    const shortcuts = await client.getShortcuts();
+    set({ folderBookmarks: shortcuts.folder_bookmarks });
+  },
+
+  launchFolderBookmark: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    const res = await client.openFolderBookmark(id);
+    set({ notice: { kind: res.success ? "success" : "error", text: res.message } });
+  },
+
+  saveWorkflow: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.upsertWorkflow(req);
+      const workflows = await client.getWorkflows();
+      set({
+        workflows,
+        notice: { kind: "success", text: `Saved workflow "${req.name}".` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to save workflow.",
+        },
+      });
+    }
+  },
+
+  removeWorkflow: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    await client.deleteWorkflow(id);
+    const workflows = await client.getWorkflows();
+    set({ workflows, notice: { kind: "info", text: "Workflow deleted." } });
+  },
+
+  installPlacementTemplate: async (req = {}) => {
+    const client = get().client;
+    if (!client) return;
+    const wf = await client.createPlacementTemplate(req);
+    const workflows = await client.getWorkflows();
+    set({
+      workflows,
+      notice: { kind: "success", text: `Created starter workflow "${wf.name}".` },
+    });
+  },
+
+  executeWorkflow: async (id) => {
+    const client = get().client;
+    if (!client) return;
+    set({ workflowRunningId: id, liveWorkflowSteps: [], notice: null });
+    try {
+      const result = await client.runWorkflow(id);
+      set({
+        lastWorkflowRun: result,
+        liveWorkflowSteps: result.steps,
+        notice: { kind: result.success ? "success" : "error", text: result.message },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Workflow run failed.",
+        },
+      });
+    } finally {
+      set({ workflowRunningId: null });
+    }
   },
 
   refreshDevices: async () => {
@@ -418,6 +752,37 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (updated?.desktop) {
         applyThemeClass(updated.desktop.theme);
         set({ settings: updated });
+      }
+      return;
+    }
+
+    if (envelope.type === "workflow.started") {
+      const wfId = String(data.workflow_id ?? "");
+      set({ workflowRunningId: wfId || null, liveWorkflowSteps: [] });
+      return;
+    }
+
+    if (envelope.type === "workflow.step_completed") {
+      const step = data.step as WorkflowStepResult | undefined;
+      if (step) {
+        set((state) => ({
+          liveWorkflowSteps: [
+            ...state.liveWorkflowSteps.filter((s) => s.index !== step.index),
+            step,
+          ].sort((a, b) => a.index - b.index),
+        }));
+      }
+      return;
+    }
+
+    if (envelope.type === "workflow.completed") {
+      const result = data as unknown as WorkflowRunResult;
+      if (result?.run_id) {
+        set({
+          workflowRunningId: null,
+          lastWorkflowRun: result,
+          liveWorkflowSteps: result.steps ?? [],
+        });
       }
     }
   },

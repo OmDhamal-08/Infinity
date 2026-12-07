@@ -194,4 +194,63 @@ All notable project changes are recorded here in chronological order with a uniq
   - Frontend: `tsc --noEmit` Passed (0 errors); `vitest run` **3 passed**; `vite build` Passed (3.98 s)
   - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
   - Packaged PyInstaller `--onedir` sidecar (`367.9 MB`): Ready on `127.0.0.1` in `5.27 s`, authenticated endpoints & clean exit `0` verified
-- **Current Status:** Completed (ready for interactive desktop walkthrough on `feature/phase2-desktop-app`)
+- **Current Status:** Completed (merged to `main` via PR #2)
+
+---
+
+## CHANGE-006 — Phase 3: Extended Desktop Automation, Smart Target Resolution & Declarative Workflows
+
+- **Date:** 2026-12-07
+- **Feature / Modification:** Implemented Phase 3 desktop automation: atomic `apps.toml` CRUD & hot-reloading `AppStore`, on-demand Windows Start Menu/Store app discovery (`FS-004`), live dynamic Chrome/Edge profile-name resolution & `--profile-directory` launching (zero hardcoded profile numbers), Gmail `mail/u/N` shortcuts, Website bookmarks, safe non-destructive file/folder operations & bookmarks (`automation.toml`), Unified Smart Target Resolver (`target_resolver.py` with singular/plural matching and cross-type disambiguation), declarative multi-step verified workflows (`workflows.toml`, starter Placement Workspace template, real-time WebSocket step verification), Phase 3 `ToolRegistry` tools & voice/text intents, FastAPI endpoints, and the full Desktop Automation & Workflows UI (`AutomationPage.tsx` with friendly profile dropdowns and one-click live profile buttons).
+- **Reason for Change:** Deliver Phase 3 of the implementation roadmap so users can manage Windows apps visually, open Chrome/Edge profiles and Gmail accounts naturally by live profile name, bookmark websites and folders, resolve plain `"open <target>"` commands cleanly across all entity types offline, and execute verified multi-step workspace workflows by voice or GUI.
+- **Files Created:**
+  - `backend/infinity/automation/app_store.py`, `app_discovery.py`, `browser_controller.py`, `file_controller.py`, `automation_store.py`, `target_resolver.py`, `workflow_engine.py`
+  - `backend/infinity/core/tools/browser_tools.py`, `file_tools.py`, `workflow_tools.py`
+  - `backend/tests/unit/test_app_store.py`, `test_browser_controller.py`, `test_file_controller.py`, `test_target_resolver.py`, `test_workflow_engine.py`, `test_automation_api.py`
+  - `backend/tests/integration/test_placement_workflow_e2e.py`
+  - `desktop/src/pages/AutomationPage.tsx`
+  - `desktop/src/__tests__/AutomationPage.test.tsx`
+  - `docs/decisions/ADR-0004-desktop-automation-and-workflows.md`
+- **Files Modified:**
+  - `backend/pyproject.toml`, `backend/infinity/__init__.py` (bumped to `0.4.0`)
+  - `backend/infinity/config/settings.py` (added `resolved_automation_file` and `resolved_workflows_file`)
+  - `backend/infinity/core/events.py` (added `WORKFLOW_STARTED`, `WORKFLOW_STEP_COMPLETED`, `WORKFLOW_COMPLETED`)
+  - `backend/infinity/core/tools/app_tools.py` (accepted live `AppResolver` protocol)
+  - `backend/infinity/core/command_router.py`, `assistant.py`, `bootstrap.py`
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py` (added apps CRUD/discovery, live browser profiles & launch, Gmail/website/folder shortcuts, and workflow CRUD/template/run routes + `DELETE` CORS method)
+  - `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json` (bumped to `0.4.0`)
+  - `desktop/src/types/api.ts`, `lib/api.ts`, `stores/appStore.ts`, `components/layout/AppShell.tsx`, `App.tsx`
+  - `README.md`, `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `FUTURE_SCOPE.md` (`FS-004` marked Completed), `docs/implementation-roadmap.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Built zero-new-dependency automation layer (`AppStore`, `app_discovery`, `BrowserController`, `FileController`, `AutomationStore`, `TargetResolver`, `WorkflowStore`, `WorkflowEngine`) with atomic TOML writes, strict `http`/`https` URL validation (blocking `javascript:`/`file://` schemes), protected Windows system path guards, live Chrome/Edge profile name lookup, singular/plural unified resolution, and `ToolRegistry`-gated workflow execution with live `EventBus` -> WebSocket step verification.
+  - Promoted **Automation** into active navigation in the desktop app with 3 tabs (**Workflows**, **App Registry**, **Profiles, Gmail, Websites & Folders**), friendly profile dropdowns (no manual profile numbers), live profile Open Chrome/Gmail buttons, Website bookmarks, starter Placement Workspace template, and `FS-004` Windows app discovery drawer.
+- **Tests Performed:**
+  - Full quality suite: `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+- **Test Results:**
+  - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (82 files formatted)
+  - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
+  - `pytest` (backend unit + integration): **159 passed** (**91% coverage** across `infinity`, including `test_target_resolver.py`, `test_placement_workflow_e2e.py`, `test_sidecar_e2e.py`, and real-model CUDA `test_voice_roundtrip.py`)
+  - Frontend: `tsc --noEmit` Passed (0 errors); `vitest run` **5 passed** (2 test files); `vite build` Passed (3.79 s)
+  - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
+- **Current Status:** Completed (ready for interactive re-test and PR on `feature/phase3-desktop-automation`)
+
+---
+
+## CHANGE-007 — Add Resume-Ready & Human-Crafted Engineering Standard Rule
+
+- **Date:** 2026-12-07
+- **Feature / Modification:** Added highest-priority **Section 0 (`CRITICAL — RESUME-READY & HUMAN-CRAFTED ENGINEERING STANDARD`)** to `.agents/rules/master-project-rules.md`.
+- **Reason for Change:** Ensure Infinity is developed as a resume/portfolio-grade codebase whose code, UI copy, tests, documentation, and git history read like natural, interview-defensible human engineering rather than AI-generated output.
+- **Files Created:** None
+- **Files Modified:**
+  - `.agents/rules/master-project-rules.md`
+  - `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Added Section 0 at the top of `.agents/rules/master-project-rules.md` (preserving existing Sections 1–15) covering natural code style, interview defensibility, authentic desktop UI copy, direct technical writing, realistic tests/git hygiene, and a pre-completion human-crafted quality check.
+- **Tests Performed:**
+  - Reviewed rendered markdown diff in `.agents/rules/master-project-rules.md` and `CHANGELOG.md` (governance/documentation-only change; no runtime code modified).
+- **Test Results:**
+  - Passed (rule formatting, numbering, and changelog sync verified).
+- **Current Status:** Completed

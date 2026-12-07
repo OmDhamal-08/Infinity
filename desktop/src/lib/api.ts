@@ -1,16 +1,33 @@
 import type {
+  ActionResultResponse,
   AppInfo,
+  AppUpsertRequest,
   AudioDeviceInfo,
   BackendConnection,
+  BrowserProfile,
   CommandResponse,
+  DeleteResponse,
+  DiscoveredApp,
+  FolderBookmark,
+  FolderBookmarkUpsertRequest,
+  GmailShortcut,
+  GmailShortcutUpsertRequest,
   MicTestResponse,
   ModelDownloadResponse,
   ModelsStatusResponse,
+  OpenBrowserProfileRequest,
+  PlacementTemplateRequest,
   SettingsPatchRequest,
   SettingsResponse,
+  ShortcutsResponse,
   StatusResponse,
   VoiceActionResponse,
   VoiceStateResponse,
+  WebsiteBookmark,
+  WebsiteBookmarkUpsertRequest,
+  WorkflowDefinition,
+  WorkflowRunResult,
+  WorkflowUpsertRequest,
 } from "@/types/api";
 
 export class ApiError extends Error {
@@ -60,6 +77,131 @@ export class InfinityApiClient {
 
   getApps(): Promise<AppInfo[]> {
     return this.request<AppInfo[]>("/api/v1/apps");
+  }
+
+  upsertApp(req: AppUpsertRequest): Promise<AppInfo> {
+    return this.request<AppInfo>("/api/v1/apps", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteApp(name: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(`/api/v1/apps/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+
+  discoverApps(includeStore = true): Promise<DiscoveredApp[]> {
+    return this.request<DiscoveredApp[]>(
+      `/api/v1/apps/discover?include_store=${includeStore ? "true" : "false"}`,
+    );
+  }
+
+  getBrowserProfiles(): Promise<BrowserProfile[]> {
+    return this.request<BrowserProfile[]>("/api/v1/browsers/profiles");
+  }
+
+  openBrowserProfile(req: OpenBrowserProfileRequest): Promise<ActionResultResponse> {
+    return this.request<ActionResultResponse>("/api/v1/browsers/profiles/open", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  getShortcuts(): Promise<ShortcutsResponse> {
+    return this.request<ShortcutsResponse>("/api/v1/shortcuts");
+  }
+
+  upsertWebsiteBookmark(req: WebsiteBookmarkUpsertRequest): Promise<WebsiteBookmark> {
+    return this.request<WebsiteBookmark>("/api/v1/shortcuts/websites", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteWebsiteBookmark(id: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(`/api/v1/shortcuts/websites/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  openWebsiteBookmark(id: string): Promise<ActionResultResponse> {
+    return this.request<ActionResultResponse>(
+      `/api/v1/shortcuts/websites/${encodeURIComponent(id)}/open`,
+      { method: "POST" },
+    );
+  }
+
+  upsertGmailShortcut(req: GmailShortcutUpsertRequest): Promise<GmailShortcut> {
+    return this.request<GmailShortcut>("/api/v1/shortcuts/gmail", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteGmailShortcut(id: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(`/api/v1/shortcuts/gmail/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  openGmailShortcut(id: string): Promise<ActionResultResponse> {
+    return this.request<ActionResultResponse>(
+      `/api/v1/shortcuts/gmail/${encodeURIComponent(id)}/open`,
+      { method: "POST" },
+    );
+  }
+
+  upsertFolderBookmark(req: FolderBookmarkUpsertRequest): Promise<FolderBookmark> {
+    return this.request<FolderBookmark>("/api/v1/shortcuts/folders", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteFolderBookmark(id: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(`/api/v1/shortcuts/folders/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  openFolderBookmark(id: string): Promise<ActionResultResponse> {
+    return this.request<ActionResultResponse>(
+      `/api/v1/shortcuts/folders/${encodeURIComponent(id)}/open`,
+      { method: "POST" },
+    );
+  }
+
+  getWorkflows(): Promise<WorkflowDefinition[]> {
+    return this.request<WorkflowDefinition[]>("/api/v1/workflows");
+  }
+
+  upsertWorkflow(req: WorkflowUpsertRequest): Promise<WorkflowDefinition> {
+    return this.request<WorkflowDefinition>("/api/v1/workflows", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteWorkflow(id: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  createPlacementTemplate(req: PlacementTemplateRequest = {}): Promise<WorkflowDefinition> {
+    return this.request<WorkflowDefinition>("/api/v1/workflows/templates/placement", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  runWorkflow(id: string): Promise<WorkflowRunResult> {
+    return this.request<WorkflowRunResult>(
+      `/api/v1/workflows/${encodeURIComponent(id)}/run`,
+      { method: "POST" },
+    );
   }
 
   runCommand(text: string, speak = false): Promise<CommandResponse> {

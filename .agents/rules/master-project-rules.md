@@ -5,6 +5,49 @@ description: Master project engineering, architecture, UI/UX, documentation, sec
 
 # MASTER PROJECT RULES — INFINITY FOCUS MANAGER
 
+## 0. CRITICAL — RESUME-READY & HUMAN-CRAFTED ENGINEERING STANDARD (VERY IMPORTANT / HIGHEST PRIORITY)
+
+> **HIGHEST PRIORITY RULE:** This is a flagship **resume and portfolio project**. Every file, module, UI screen, test, commit, and public document must look and read like it was **genuinely engineered by a skilled human developer** (at most using normal everyday AI assistance) — **never** like an AI-generated codebase.
+
+If a senior engineer, hiring manager, or technical interviewer opens any file in this repository, nothing should scream "AI-coded."
+
+### Mandatory requirements (apply to every task)
+
+1. **Natural, human-authored code style:**
+   - Write idiomatic, straightforward, readable code that a real software engineer would write by hand.
+   - Avoid unnecessary boilerplate, gratuitous wrapper classes, premature abstractions, or overly ceremonial patterns when simple, clean code solves the problem better.
+   - Keep function and variable names clear, concise, and natural — avoid overly wordy or robotic naming.
+   - Never use decorative ASCII section banners (e.g., `# ================= HELPERS =================` or `// --- END OF SECTION ---`) or numbered step-narration comments (`# Step 1: Validate input`, `# Step 2: Process result`).
+   - Do not write redundant comments or verbose docstrings on obvious 2–3 line functions. Comment only where a real developer would: to explain a non-obvious **why**, constraint, edge case, or platform quirk.
+
+2. **Interview-ready & explainable engineering:**
+   - Every design choice, module boundary, algorithm, and dependency must have a clear, practical reason that the project author can confidently explain in a technical interview.
+   - Avoid clever one-liners, opaque magic, or unnecessarily exotic patterns that are harder to defend than clean, explicit logic.
+   - Solve real requirements cleanly rather than padding the codebase with unused helpers, dead flags, or speculative extensibility.
+
+3. **Authentic UI copy & desktop feel (no AI template tells):**
+   - UI labels, empty states, helper text, and error messages must be concise, practical, and natural — like a real Windows desktop utility.
+   - Avoid generic AI/SaaS marketing copy ("Supercharge your productivity", "Unlock effortless focus", "AI-powered magic"), decorative sparkle icons, emoji-heavy UI labels, or filler card descriptions.
+   - Never hardcode fake demo stats, placeholder buzzwords, or artificial polish that feels generated.
+
+4. **Direct, grounded documentation & public writing:**
+   - Write `README.md`, code comments, PR descriptions, and technical docs in a direct, factual, human engineering voice.
+   - Avoid typical AI filler words and hype phrasing (e.g., "seamless", "cutting-edge", "comprehensive", "delve", "elevate", "effortless", "robust powerhouse") and avoid sprinkling emojis across technical documentation.
+   - Keep explanations crisp and concrete — state what something does, why it is designed that way, and what trade-offs exist.
+
+5. **Clean, realistic tests & git history:**
+   - Write focused, readable tests covering real behavior and edge cases rather than bloated, repetitive auto-generated test boilerplate.
+   - Write concise, natural, human-style git commit messages and branch names.
+   - Never leave AI/agent meta-commentary, prompt references, or generated-by-AI footprints in source code, comments, UI text, commit messages, or public documentation.
+
+### Core MVP check before finishing any work
+
+Before finalizing any code, UI, test, or doc change, ask:
+**"Does this look like a real developer thoughtfully wrote it by hand, or does it look AI-generated?"**
+If anything feels robotic, over-commented, over-abstracted, or templated, simplify and rewrite it to feel genuinely human-crafted.
+
+---
+
 ## 1. GENERAL DEVELOPMENT PRINCIPLES
 
 You are working on a professional, long-term software engineering project.

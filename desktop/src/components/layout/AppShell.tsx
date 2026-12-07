@@ -25,11 +25,11 @@ interface NavItem {
 const ACTIVE_NAV: NavItem[] = [
   { id: "home", label: "Home", icon: Home },
   { id: "voice", label: "Voice Assistant", icon: Mic },
+  { id: "automation", label: "Automation", icon: Workflow },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
 const UPCOMING_NAV: NavItem[] = [
-  { id: "automation", label: "Automation", icon: Workflow, phase: "P3" },
   { id: "tasks", label: "Tasks", icon: CheckSquare, phase: "P4" },
   { id: "activity", label: "Activity", icon: Activity, phase: "P6" },
   { id: "focus", label: "Focus Manager", icon: Timer, phase: "P7" },

@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Protocol
+
 from pydantic import BaseModel, Field
 
 from infinity.automation.app_controller import AppController
-from infinity.automation.app_registry import AppRegistry
+from infinity.automation.app_registry import AppEntry
 from infinity.core.tool_registry import Tool, ToolResult
+
+
+class AppResolver(Protocol):
+    def resolve(self, spoken: str) -> AppEntry | None: ...
 
 
 class OpenApplicationParams(BaseModel):
@@ -16,13 +22,13 @@ class OpenApplicationParams(BaseModel):
 
 
 class OpenApplicationTool(Tool):
-    """Resolve an application name against AppRegistry and launch it via AppController."""
+    """Resolve an application name against AppRegistry/AppStore and launch via AppController."""
 
     name = "open_application"
     description = "Open a registered Windows application by name or alias."
     params_model = OpenApplicationParams
 
-    def __init__(self, registry: AppRegistry, controller: AppController) -> None:
+    def __init__(self, registry: AppResolver, controller: AppController) -> None:
         self._registry = registry
         self._controller = controller
 

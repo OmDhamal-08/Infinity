@@ -1,19 +1,36 @@
-"""Composition root wiring settings, tools, assistant, and voice pipeline."""
+"""Composition root wiring settings, automation stores, tools, assistant, and voice pipeline."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from infinity.automation.app_controller import AppController
-from infinity.automation.app_registry import load_app_registry
+from infinity.automation.app_store import AppStore
+from infinity.automation.automation_store import AutomationStore
+from infinity.automation.browser_controller import (
+    BrowserController,
+    BrowserProfile,
+    discover_browser_profiles,
+)
+from infinity.automation.file_controller import FileController
+from infinity.automation.target_resolver import TargetResolver
+from infinity.automation.workflow_engine import WorkflowEngine, WorkflowStore
 from infinity.config.settings import Settings
 from infinity.core.assistant import Assistant
 from infinity.core.command_router import CommandRouter
 from infinity.core.events import EventBus
 from infinity.core.tool_registry import ToolRegistry
 from infinity.core.tools.app_tools import OpenApplicationTool
+from infinity.core.tools.browser_tools import (
+    OpenBrowserProfileTool,
+    OpenGmailTool,
+    OpenUrlTool,
+)
+from infinity.core.tools.file_tools import CreateFolderTool, OpenFileTool, OpenFolderTool
 from infinity.core.tools.system_tools import GetDateTool, GetTimeTool
+from infinity.core.tools.workflow_tools import RunWorkflowTool
 from infinity.voice.chime import play_chime
 from infinity.voice.microphone import MicrophoneStream
 from infinity.voice.model_manager import ModelManager
@@ -24,22 +41,85 @@ from infinity.voice.voice_manager import VoiceManager
 from infinity.voice.wake_word import create_wake_word_detector
 
 
+@dataclass(frozen=True)
+class CoreComponents:
+    """Bundled Phase 1-3 stores, controllers, tool registry, assistant, and event bus."""
+
+    assistant: Assistant
+    events: EventBus
+    tool_registry: ToolRegistry
+    app_store: AppStore
+    app_controller: AppController
+    automation_store: AutomationStore
+    browser_controller: BrowserController
+    file_controller: FileController
+    workflow_store: WorkflowStore
+    workflow_engine: WorkflowEngine
+
+
+def build_core_components(
+    settings: Settings,
+    events: EventBus | None = None,
+    *,
+    app_controller: AppController | None = None,
+    browser_controller: BrowserController | None = None,
+    file_controller: FileController | None = None,
+    profile_discoverer: Callable[[], list[BrowserProfile]] = discover_browser_profiles,
+) -> CoreComponents:
+    """Wire all local stores, controllers, allowlisted tools, TargetResolver, and Assistant."""
+    bus = events if events is not None else EventBus()
+    app_store = AppStore(settings.resolved_apps_file)
+    automation_store = AutomationStore(settings.resolved_automation_file)
+    workflow_store = WorkflowStore(settings.resolved_workflows_file)
+
+    apps_ctrl = app_controller if app_controller is not None else AppController()
+    browser_ctrl = browser_controller if browser_controller is not None else BrowserController()
+    file_ctrl = file_controller if file_controller is not None else FileController()
+
+    tool_registry = ToolRegistry()
+    workflow_engine = WorkflowEngine(tool_registry, bus)
+
+    tool_registry.register(GetTimeTool())
+    tool_registry.register(GetDateTool())
+    tool_registry.register(OpenApplicationTool(app_store, apps_ctrl))
+    tool_registry.register(OpenBrowserProfileTool(browser_ctrl))
+    tool_registry.register(OpenUrlTool(browser_ctrl))
+    tool_registry.register(
+        OpenGmailTool(browser_ctrl, automation_store, profile_discoverer=profile_discoverer)
+    )
+    tool_registry.register(OpenFolderTool(file_ctrl, automation_store))
+    tool_registry.register(OpenFileTool(file_ctrl))
+    tool_registry.register(CreateFolderTool(file_ctrl))
+    tool_registry.register(RunWorkflowTool(workflow_store, workflow_engine))
+
+    resolver = TargetResolver(
+        app_store=app_store,
+        automation_store=automation_store,
+        workflow_store=workflow_store,
+        profile_discoverer=profile_discoverer,
+    )
+    assistant = Assistant(CommandRouter(), tool_registry, bus, resolver=resolver)
+    return CoreComponents(
+        assistant=assistant,
+        events=bus,
+        tool_registry=tool_registry,
+        app_store=app_store,
+        app_controller=apps_ctrl,
+        automation_store=automation_store,
+        browser_controller=browser_ctrl,
+        file_controller=file_ctrl,
+        workflow_store=workflow_store,
+        workflow_engine=workflow_engine,
+    )
+
+
 def build_assistant(
     settings: Settings,
     events: EventBus | None = None,
 ) -> tuple[Assistant, EventBus]:
-    """Build an Assistant with Phase 1 local tools and app registry."""
-    bus = events if events is not None else EventBus()
-    app_registry = load_app_registry(settings.resolved_apps_file)
-    controller = AppController()
-
-    tool_registry = ToolRegistry()
-    tool_registry.register(GetTimeTool())
-    tool_registry.register(GetDateTool())
-    tool_registry.register(OpenApplicationTool(app_registry, controller))
-
-    assistant = Assistant(CommandRouter(), tool_registry, bus)
-    return assistant, bus
+    """Build an Assistant wired with all local Phase 1-3 tools."""
+    components = build_core_components(settings, events=events)
+    return components.assistant, components.events
 
 
 def build_voice_manager(
@@ -53,8 +133,19 @@ def build_voice_manager(
 ) -> tuple[VoiceManager, SpeechToText]:  # pragma: no cover
     """Build a VoiceManager wired to real local audio and ML models."""
     model_manager = ModelManager(settings.resolved_model_dir)
-    app_registry = load_app_registry(settings.resolved_apps_file)
-    prompt = build_initial_prompt(app_registry.names())
+    app_store = AppStore(settings.resolved_apps_file)
+    automation_store = AutomationStore(settings.resolved_automation_file)
+    workflow_store = WorkflowStore(settings.resolved_workflows_file)
+    profile_names = [prof.display_name for prof in discover_browser_profiles()]
+    vocab = sorted(
+        set(
+            app_store.names()
+            + workflow_store.names()
+            + automation_store.vocabulary_names()
+            + profile_names
+        )
+    )
+    prompt = build_initial_prompt(vocab)
 
     mic = MicrophoneStream(device=settings.voice.input_device)
     wake = (

@@ -20,6 +20,9 @@ COMMAND_RECEIVED = "command.received"
 COMMAND_COMPLETED = "command.completed"
 SETTINGS_UPDATED = "settings.updated"
 SYSTEM_STATUS = "system.status"
+WORKFLOW_STARTED = "workflow.started"
+WORKFLOW_STEP_COMPLETED = "workflow.step_completed"
+WORKFLOW_COMPLETED = "workflow.completed"
 
 
 class EventBus:

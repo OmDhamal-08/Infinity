@@ -1,6 +1,6 @@
 # Infinity — Technical Architecture and Engineering Decisions
 
-> Last updated: 2026-12-07 (Phase 2 — Desktop Application: Tauri 2 + React + FastAPI Sidecar, `CHANGE-005`)
+> Last updated: 2026-12-07 (Phase 3 — Extended Desktop Automation & Workflows, `CHANGE-006`)
 
 ---
 
@@ -215,3 +215,23 @@ All components below are **Implemented and Tested** across `backend/infinity/api
 - **Strict Separation:** React renders state and dispatches typed requests through `InfinityApiClient` (`src/lib/api.ts`), `InfinityEventSocket` (`src/lib/ws.ts`), and `useAppStore` (`src/stores/appStore.ts`); zero business rules live in the UI.
 - **Solid-Color Design System:** Offline-bundled IBM Plex Sans font, charcoal dark default + light theme tokens in `src/index.css`, subtle 1 px borders, solid slate-cobalt accent (`#4A78B8`), and `motion` animations gated by `useReducedMotion()`.
 - **PyInstaller `--onedir` Sidecar:** `backend/infinity_sidecar.spec` + `scripts/build_sidecar.ps1` bundle `infinity-backend.exe` + `_internal/` (`367.9 MB`) into `desktop/src-tauri/resources/backend/`, verified with a standalone smoke test.
+
+---
+
+## 7. Implemented: Phase 3 — Extended Desktop Automation & Workflows (`CHANGE-006`, `ADR-0004`)
+
+All components below are **Implemented and Tested** across `backend/infinity/automation/`, `backend/infinity/core/`, `backend/infinity/api/`, and `desktop/src/pages/AutomationPage.tsx` (version `0.4.0`).
+
+### 7.1 Automation Persistence & Controllers (`backend/infinity/automation/`)
+- **`app_store.py` (`AppStore`):** Thread-safe atomic TOML CRUD over user `%APPDATA%\Infinity\apps.toml` merged cleanly on top of packaged `default_apps.toml`, validating duplicate aliases across all entries before writing via temp file + `os.replace()`. Implements `AppResolver` protocol so `OpenApplicationTool` reflects edits immediately without sidecar restart.
+- **`app_discovery.py` (`FS-004`):** On-demand Windows Start Menu `.lnk` resolver (`pywin32` `WScript.Shell`) + Store AUMID discovery (`Get-StartApps`), filtering uninstallers/docs and annotating `already_registered`.
+- **`browser_controller.py` (`BrowserController`):** Read-only parser for Chrome/Edge `Local State` (`profile.info_cache`), live dynamic profile resolution (`resolve_browser_profile`, `profile_implies_email` — matching friendly display names/emails at runtime with zero hardcoding), strict `http`/`https` URL validator (rejecting `javascript:`, `file://`, and non-web schemes before normalization), and non-shell `subprocess.Popen` launcher supporting `--profile-directory=...` and Gmail `mail.google.com/mail/u/<N>/`.
+- **`file_controller.py` (`FileController`):** Safe non-destructive Windows folder/file opening (`os.startfile`), listing, built-in user-folder aliases (`Desktop`, `Documents`, `Downloads`, etc.), bookmark resolution, and protected-system-root guards (`C:\Windows`, `C:\Program Files`, `C:\ProgramData`) on folder creation.
+- **`automation_store.py` (`AutomationStore`):** Atomic TOML CRUD for `%APPDATA%\Infinity\automation.toml` storing `GmailShortcut`, `WebsiteBookmark`, and `FolderBookmark` definitions with singular/plural, exact, and fuzzy resolution.
+- **`target_resolver.py` (`TargetResolver`):** Unified offline resolver for natural `"open <target>"` commands across apps, folders, website bookmarks, Gmail shortcuts, live Chrome/Edge profiles, and workflows, supporting singular/plural variants, explicit type hints (`folder`, `app`, `email`/`gmail`/`mail`/`inbox`, `profile`/`chrome`/`edge`, `website`), and ambiguity reporting when two different entity types share an exact name.
+- **`workflow_engine.py` (`WorkflowStore`, `WorkflowEngine`):** Atomic TOML CRUD for `%APPDATA%\Infinity\workflows.toml` (including `create_placement_template()`). Executes discriminated-union steps (`open_app`, `open_browser_profile`, `open_gmail`, `open_folder`, `open_file`, `wait`) strictly through `ToolRegistry.invoke()`, verifies every step, honors `stop_on_error`, and publishes `workflow.started`, `workflow.step_completed`, and `workflow.completed` over `EventBus` -> WebSocket `/api/v1/events`.
+
+### 7.2 Tool Registry, Router & UI Integration
+- Added allowlisted tools: `open_browser_profile`, `open_url`, `open_gmail_account` (resolving saved shortcuts and falling back dynamically to live Chrome/Edge profiles by friendly name), `open_folder`, `open_file`, `create_folder`, and `run_workflow` (`backend/infinity/core/tools/`).
+- Extended `CommandRouter` & `Assistant` with `TargetResolver` for unified offline resolution while preserving 100% Phase 1 command compatibility, and enriched Whisper's `initial_prompt` with saved apps, workflows, shortcuts, website bookmarks, and live Chrome/Edge profile names.
+- Promoted **Automation** to active desktop navigation (`AutomationPage.tsx`) with 3 tabs (**Workflows** with live per-step WebSocket verification & custom builder using friendly profile dropdowns, **App Registry** with CRUD + `FS-004` scanner, and **Profiles, Gmail, Websites & Folders** with one-click Open Chrome/Edge & Open Gmail on live detected profiles).

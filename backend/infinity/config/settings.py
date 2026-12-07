@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     log_dir: Path | None = None
     model_dir: Path | None = None
     apps_file: Path | None = None
+    automation_file: Path | None = None
+    workflows_file: Path | None = None
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
 
@@ -100,6 +102,22 @@ class Settings(BaseSettings):
     @property
     def resolved_apps_file(self) -> Path:
         return self.apps_file if self.apps_file is not None else app_config_dir() / "apps.toml"
+
+    @property
+    def resolved_automation_file(self) -> Path:
+        return (
+            self.automation_file
+            if self.automation_file is not None
+            else app_config_dir() / "automation.toml"
+        )
+
+    @property
+    def resolved_workflows_file(self) -> Path:
+        return (
+            self.workflows_file
+            if self.workflows_file is not None
+            else app_config_dir() / "workflows.toml"
+        )
 
     @classmethod
     def settings_customise_sources(
