@@ -1,6 +1,6 @@
 # Infinity — Technical Architecture and Engineering Decisions
 
-> Last updated: 2026-12-06 (Phase 1 — Wake-Phrase Tolerance & Phrasing Polish, `CHANGE-004`)
+> Last updated: 2026-12-07 (Phase 2 — Desktop Application: Tauri 2 + React + FastAPI Sidecar, `CHANGE-005`)
 
 ---
 
@@ -189,3 +189,29 @@ stateDiagram-v2
 - Idle detector inference (60 s simulated audio, Silero VAD ONNX): well under **5%** of 1 CPU core.
 - STT active device: **`cuda` (`large-v3-turbo`, `float16`)**, median transcription latency **~445 ms** (5 runs on a ~2.9 s utterance).
 - Process RSS with Silero VAD + Piper + CUDA `large-v3-turbo` loaded: **~1 GB** (`INFINITY_VOICE__STT_DEVICE=cpu` available for lower-RAM CPU-only `base.en` operation).
+
+---
+
+## 6. Implemented: Phase 2 — Desktop Application (`CHANGE-005`, `ADR-0003`)
+
+All components below are **Implemented and Tested** across `backend/infinity/api/`, `backend/infinity/config/writer.py`, `desktop/src-tauri/`, and `desktop/src/` (version `0.3.0`).
+
+### 6.1 Local Authenticated API & Sidecar Bridge (`backend/infinity/api/`)
+- **`security.py`:**
+  - `HostHeaderMiddleware` (pure ASGI middleware covering both HTTP and WebSocket scopes) strictly allows `127.0.0.1[:port]` and `localhost[:port]` to mitigate DNS-rebinding attacks.
+  - Constant-time Bearer token authentication (`hmac.compare_digest`) required on every `/api/v1/*` route.
+  - Strict CORS restricted to Tauri origins (`http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`), adding `http://localhost:1420` / `http://127.0.0.1:1420` exclusively in `development`.
+- **`events_ws.py` (`EventHub`):** Bridges synchronous `EventBus` callbacks onto the asyncio event loop (`call_soon_threadsafe`) and pushes JSON events over `/api/v1/events`. Enforces first-message JSON token authentication (`{"type": "auth", "token": "..."}` within 5 s) so bearer tokens never appear in WebSocket URLs or logs.
+- **`runtime.py` (`BackendRuntime`):** Coordinates `Settings`, `Assistant`, `AppRegistry`, bounded session activity history, microphone device listing, interactive `mic-test` (guarded with HTTP 409 while voice is actively capturing), atomic `config.toml` updates (`writer.py`), and background-threaded `VoiceManager` loading. Starts in **`standby`** by default (`desktop.auto_start_voice = false`) so desktop launch remains lightweight.
+- **`app.py` (`create_app`, `run_server`) & `infinity serve`:** Binds strictly to `127.0.0.1:0` (OS-assigned ephemeral port), reads the per-launch bearer token from `stdin` (`--token-stdin`), emits `INFINITY_READY {"host": "127.0.0.1", "port": <port>}` once accepting connections, and supports clean shutdown via `POST /api/v1/shutdown`.
+
+### 6.2 Thin Tauri 2 Rust Shell (`desktop/src-tauri/src/`)
+- **`sidecar.rs`:** Generates a 32-byte cryptographically random hex token (`OsRng`), resolves the sidecar binary (explicit `INFINITY_DEV_PYTHON`, packaged `resources/backend/infinity-backend.exe`, or dev `backend/.venv/Scripts/python.exe`), spawns it with `CREATE_NO_WINDOW`, assigns it to a Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) to prevent orphaned processes on crashes, writes the token over stdin, parses `INFINITY_READY`, verifies `/api/v1/health`, and shuts it down gracefully on exit.
+- **`tray.rs`:** Windows system tray icon and menu (`Show / Hide Infinity`, `Pause / Resume Voice`, `Push-to-Talk`, `Quit Infinity`) plus optional minimize-to-tray on window close.
+- **`nudge.rs`:** Manages the hidden, borderless, always-on-top `nudge` WebView window positioned bottom-right above the taskbar, resolving `ARCHITECTURE.md` refinement #9 for reliable Windows interactive action buttons.
+- **`lib.rs`:** Wires `tauri-plugin-single-instance`, `tauri-plugin-autostart`, and `tauri-plugin-notification` alongside minimal IPC commands (`get_backend_connection`, `set_minimize_to_tray`, `show_nudge`, `dismiss_nudge`, `emit_nudge_action`, `send_os_notification`, `get_autostart_enabled`, `set_autostart_enabled`).
+
+### 6.3 React + TypeScript Frontend (`desktop/src/`)
+- **Strict Separation:** React renders state and dispatches typed requests through `InfinityApiClient` (`src/lib/api.ts`), `InfinityEventSocket` (`src/lib/ws.ts`), and `useAppStore` (`src/stores/appStore.ts`); zero business rules live in the UI.
+- **Solid-Color Design System:** Offline-bundled IBM Plex Sans font, charcoal dark default + light theme tokens in `src/index.css`, subtle 1 px borders, solid slate-cobalt accent (`#4A78B8`), and `motion` animations gated by `useReducedMotion()`.
+- **PyInstaller `--onedir` Sidecar:** `backend/infinity_sidecar.spec` + `scripts/build_sidecar.ps1` bundle `infinity-backend.exe` + `_internal/` (`367.9 MB`) into `desktop/src-tauri/resources/backend/`, verified with a standalone smoke test.

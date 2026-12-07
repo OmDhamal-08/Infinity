@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -10,6 +11,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from infinity import APP_NAME, __version__
+from infinity.api.app import run_server
 from infinity.automation.app_registry import AppRegistryError, load_app_registry
 from infinity.config.paths import resolve_config_file
 from infinity.config.settings import Settings, ensure_directories, load_settings
@@ -101,6 +103,33 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         default=3.0,
         help="Recording duration in seconds (default: 3.0).",
+    )
+
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Run the authenticated local FastAPI sidecar server for the desktop app.",
+    )
+    serve_parser.add_argument(
+        "--host",
+        type=str,
+        default="127.0.0.1",
+        help="Bind host (restricted to 127.0.0.1).",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Bind port (0 selects an ephemeral free port).",
+    )
+    serve_parser.add_argument(
+        "--token-stdin",
+        action="store_true",
+        help="Read per-launch bearer token from the first line of stdin.",
+    )
+    serve_parser.add_argument(
+        "--no-console-log",
+        action="store_true",
+        help="Disable console log output so stdout stays clean for the sidecar handshake.",
     )
     return parser
 
@@ -371,6 +400,29 @@ def _cmd_mic_test(
     return 0
 
 
+def _read_api_token(*, token_stdin: bool) -> str:
+    if token_stdin:
+        token = sys.stdin.readline().strip()
+        if not token:
+            raise ValueError("Expected non-empty bearer token on stdin.")
+        return token
+    token = os.environ.get("INFINITY_API_TOKEN", "").strip()
+    if not token:
+        raise ValueError("API bearer token required via --token-stdin or INFINITY_API_TOKEN.")
+    return token
+
+
+def _cmd_serve(
+    settings: Settings,
+    *,
+    host: str,
+    port: int,
+    token_stdin: bool,
+) -> int:  # pragma: no cover
+    token = _read_api_token(token_stdin=token_stdin)
+    return run_server(settings, token, host=host, port=port)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return a POSIX-style exit code."""
     parser = _build_parser()
@@ -385,6 +437,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValidationError as exc:
         print(_format_validation_error(exc), file=sys.stderr)
         return 2
+
+    if args.command == "serve" and bool(args.no_console_log):
+        settings = settings.model_copy(update={"log_to_console": False})
 
     ensure_directories(settings)
     logger = configure_logging(settings)
@@ -412,6 +467,16 @@ def main(argv: list[str] | None = None) -> int:
                 device=args.device,
                 seconds=float(args.seconds),
             )
+        if args.command == "serve":
+            return _cmd_serve(
+                settings,
+                host=str(args.host),
+                port=int(args.port),
+                token_stdin=bool(args.token_stdin),
+            )
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
     except AppRegistryError as exc:
         print(f"App registry error: {exc}", file=sys.stderr)
         return 2

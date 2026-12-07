@@ -1,7 +1,14 @@
+param(
+    [switch]$BackendOnly,
+    [switch]$SkipRust
+)
+
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $backendDir = Join-Path $repoRoot 'backend'
+$desktopDir = Join-Path $repoRoot 'desktop'
+$tauriDir = Join-Path $desktopDir 'src-tauri'
 $venvPython = Join-Path $backendDir '.venv\Scripts\python.exe'
 
 if (-not (Test-Path $venvPython)) {
@@ -28,6 +35,42 @@ try {
 }
 finally {
     Pop-Location
+}
+
+if (-not $BackendOnly -and (Test-Path (Join-Path $desktopDir 'package.json'))) {
+    Push-Location $desktopDir
+    try {
+        Write-Host "Running frontend typecheck..."
+        npm run typecheck
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Write-Host "Running frontend tests..."
+        npm test
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Write-Host "Running frontend build..."
+        npm run build
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    finally {
+        Pop-Location
+    }
+
+    if (-not $SkipRust -and (Test-Path (Join-Path $tauriDir 'Cargo.toml'))) {
+        Push-Location $tauriDir
+        try {
+            Write-Host "Running Rust cargo test..."
+            cargo test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Write-Host "Running Rust cargo clippy..."
+            cargo clippy --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        finally {
+            Pop-Location
+        }
+    }
 }
 
 Write-Host "All quality checks passed."

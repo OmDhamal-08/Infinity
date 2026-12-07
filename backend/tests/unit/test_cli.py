@@ -104,3 +104,16 @@ def test_cli_text_repl(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert exit_code == 0
     captured = capsys.readouterr()
     assert "infinity> It's " in captured.out
+
+
+def test_cli_serve_missing_token_returns_exit_code_2(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    try:
+        exit_code = main(["serve"])
+    finally:
+        _close_infinity_handlers()
+
+    assert exit_code == 2
+    captured = capsys.readouterr()
+    assert "token" in captured.err.lower()

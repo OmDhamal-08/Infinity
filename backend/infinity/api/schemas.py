@@ -1,0 +1,207 @@
+"""Pydantic v2 request and response schemas for the local Infinity API."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+VoiceLifecycleStatus = Literal[
+    "standby",
+    "loading",
+    "idle",
+    "capturing",
+    "transcribing",
+    "processing",
+    "speaking",
+    "paused",
+    "stopped",
+    "error",
+]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    app: str
+    version: str
+    voice_state: VoiceLifecycleStatus
+
+
+class VoiceStateResponse(BaseModel):
+    state: VoiceLifecycleStatus
+    running: bool
+    stt_model: str
+    stt_device: str
+    stt_compute_type: str
+    tts_engine: str
+    wake_word_engine: Literal["stt", "openwakeword"]
+    error: str | None = None
+
+
+class VoiceActionResponse(BaseModel):
+    accepted: bool
+    message: str
+    voice: VoiceStateResponse
+
+
+class ActivityItem(BaseModel):
+    id: str
+    timestamp: str
+    source: Literal["voice", "text", "system"]
+    input_text: str | None = None
+    response_text: str
+    intent: str
+    success: bool
+
+
+class StatusResponse(BaseModel):
+    app: str
+    version: str
+    environment: Literal["development", "production"]
+    uptime_s: float
+    config_file: str
+    apps_file: str
+    data_dir: str
+    log_dir: str
+    model_dir: str
+    voice: VoiceStateResponse
+    models: dict[str, bool]
+    recent_activity: list[ActivityItem]
+
+
+class CommandRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    speak: bool = False
+
+
+class CommandResponse(BaseModel):
+    success: bool
+    message: str
+    intent: str
+    control: Literal["pause", "shutdown"] | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class AppInfo(BaseModel):
+    name: str
+    aliases: list[str]
+    category: Literal["productive", "learning", "entertainment", "neutral", "unknown"]
+    launch_type: Literal["exe", "aumid", "uri"]
+    automation_allowed: bool
+
+
+class AudioDeviceInfo(BaseModel):
+    index: int
+    name: str
+    max_input_channels: int
+    default_samplerate: float
+    host_api: str
+    is_default: bool
+
+
+class MicTestRequest(BaseModel):
+    device: int | str | None = None
+    seconds: float = Field(default=3.0, ge=1.0, le=10.0)
+
+
+class MicTestResponse(BaseModel):
+    capture_rate: int
+    frames_captured: int
+    rms: float
+    rms_dbfs: float
+    peak: float
+    peak_dbfs: float
+    max_vad_prob: float
+    speech_frames: int
+    total_frames: int
+    vad_threshold: float
+    transcript: str
+    avg_logprob: float
+    no_speech_prob: float
+    is_low_confidence: bool
+    stt_model: str
+    stt_device: str
+    warning: str | None = None
+
+
+class ModelsStatusResponse(BaseModel):
+    model_dir: str
+    models: dict[str, bool]
+    all_ready: bool
+
+
+class ModelDownloadResponse(BaseModel):
+    model_dir: str
+    models: dict[str, bool]
+    all_ready: bool
+    message: str
+
+
+class VoiceSettingsView(BaseModel):
+    input_device: int | str | None
+    wake_word_engine: Literal["stt", "openwakeword"]
+    wake_word_model: str
+    wake_phrases: list[str]
+    wake_word_threshold: float
+    wake_chime_enabled: bool
+    vad_threshold: float
+    speech_start_ms: int
+    silence_end_ms: int
+    no_speech_timeout_s: float
+    max_utterance_s: float
+    stt_model: str
+    stt_device: Literal["auto", "cpu", "cuda"]
+    stt_compute_type: str
+    stt_language: str
+    audio_normalize: bool
+    tts_engine: Literal["piper", "sapi"]
+    piper_voice: str
+
+
+class DesktopSettingsView(BaseModel):
+    theme: Literal["dark", "light", "system"]
+    auto_start_voice: bool
+    minimize_to_tray: bool
+    notifications_enabled: bool
+
+
+class SettingsResponse(BaseModel):
+    environment: Literal["development", "production"]
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+    voice: VoiceSettingsView
+    desktop: DesktopSettingsView
+    restart_required_for_voice: bool = False
+
+
+class VoiceSettingsPatch(BaseModel):
+    input_device: int | str | None = None
+    wake_word_engine: Literal["stt", "openwakeword"] | None = None
+    wake_word_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    wake_chime_enabled: bool | None = None
+    vad_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    speech_start_ms: int | None = Field(default=None, ge=80, le=2000)
+    silence_end_ms: int | None = Field(default=None, ge=160, le=5000)
+    no_speech_timeout_s: float | None = Field(default=None, ge=1.0, le=30.0)
+    max_utterance_s: float | None = Field(default=None, ge=2.0, le=60.0)
+    stt_model: str | None = None
+    stt_device: Literal["auto", "cpu", "cuda"] | None = None
+    audio_normalize: bool | None = None
+    tts_engine: Literal["piper", "sapi"] | None = None
+    piper_voice: str | None = None
+
+
+class DesktopSettingsPatch(BaseModel):
+    theme: Literal["dark", "light", "system"] | None = None
+    auto_start_voice: bool | None = None
+    minimize_to_tray: bool | None = None
+    notifications_enabled: bool | None = None
+
+
+class SettingsPatchRequest(BaseModel):
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] | None = None
+    voice: VoiceSettingsPatch | None = None
+    desktop: DesktopSettingsPatch | None = None
+
+
+class ShutdownResponse(BaseModel):
+    status: Literal["shutting_down"] = "shutting_down"

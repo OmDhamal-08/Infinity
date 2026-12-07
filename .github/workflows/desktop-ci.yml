@@ -1,0 +1,51 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  desktop-checks:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Frontend typecheck
+        working-directory: desktop
+        run: npm run typecheck
+
+      - name: Frontend tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Frontend production build
+        working-directory: desktop
+        run: npm run build
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust unit tests
+        working-directory: desktop/src-tauri
+        run: cargo test
+
+      - name: Rust clippy lint
+        working-directory: desktop/src-tauri
+        run: cargo clippy --all-targets -- -D warnings

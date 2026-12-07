@@ -1,7 +1,7 @@
 # Infinity — Future Scope & Improvement Backlog
 
 > **Canonical Future Improvements & Suggestions Document**
-> Last updated: 2026-12-06
+> Last updated: 2026-12-07
 >
 > This document tracks **deferred upgrades, suggested enhancements, and experimental post-v1 ideas** that are intentionally not implemented yet. Core phased milestones remain tracked in [docs/implementation-roadmap.md](docs/implementation-roadmap.md). When an item here is implemented, update its status to **Completed** with the corresponding `CHANGE-XXX` ID rather than deleting history.
 
@@ -37,9 +37,9 @@
 - **Benefit:** Eliminates the need for post-TTS mic queue flushing and allows speaking over long AI replies.
 
 ### `FS-003` — Interactive Microphone & Wake-Word Calibration Wizard in Desktop UI
-- **Status:** Suggested
+- **Status:** Completed (`CHANGE-005`)
 - **Target Phase:** Phase 2 (Desktop UI)
-- **Description:** Surface `infinity devices` and `infinity mic-test` inside the Tauri Settings screen with live RMS level meter, WASAPI/MME device selector, wake-word engine toggle (`stt` vs. `openwakeword` vs. `ptt`), and sensitivity slider.
+- **Description:** Surfaced microphone device selection (`GET /api/v1/audio/devices`), interactive 3-second microphone/VAD/STT test (`POST /api/v1/audio/mic-test`), wake-word engine toggle (`stt` vs. `openwakeword`), VAD sensitivity and silence-end sliders, and compute/TTS selectors inside the Tauri Settings screen.
 
 ---
 

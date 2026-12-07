@@ -138,4 +138,60 @@ All notable project changes are recorded here in chronological order with a uniq
   - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (52 files formatted)
   - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
   - `pytest` unit suite: **117 passed** in 8.99 s (**94% coverage** across `infinity`; `command_router.py`, `vad.py`, and `settings.py` at 100%)
-- **Current Status:** Completed (ready for user live-voice re-test)
+- **Current Status:** Completed (merged to `main` via PR #1)
+
+---
+
+## CHANGE-005 — Phase 2: Desktop Application (Tauri 2 + React + FastAPI Sidecar)
+
+- **Date:** 2026-12-07
+- **Feature / Modification:** Implemented the Phase 2 Windows desktop application comprising an authenticated loopback FastAPI + WebSocket backend sidecar (`infinity serve`), atomic `config.toml` persistence, a thin Tauri 2 Rust desktop shell with Windows Job Object sidecar management, system tray, single-instance locking, Windows autostart, interactive nudge window, a solid-color dark/light React + TypeScript UI (Home, Voice Assistant, Settings with `FS-003` mic calibration), PyInstaller `--onedir` sidecar packaging, and desktop CI.
+- **Reason for Change:** Deliver Phase 2 of the implementation roadmap: a lightweight, privacy-respecting Windows desktop UI connected securely to the local Python voice and automation engine.
+- **Files Created:**
+  - `backend/infinity/config/writer.py`
+  - `backend/infinity/api/__init__.py`, `app.py`, `events_ws.py`, `runtime.py`, `schemas.py`, `security.py`
+  - `backend/sidecar_entry.py`, `backend/infinity_sidecar.spec`
+  - `backend/tests/unit/test_api_routes.py`, `test_api_security.py`, `test_api_ws.py`, `test_config_writer.py`
+  - `backend/tests/integration/test_sidecar_e2e.py`
+  - `desktop/package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `vitest.config.ts`, `index.html`
+  - `desktop/src/main.tsx`, `App.tsx`, `index.css`, `vite-env.d.ts`, `types/api.ts`
+  - `desktop/src/lib/api.ts`, `tauri.ts`, `utils.ts`, `ws.ts`, `stores/appStore.ts`
+  - `desktop/src/components/ui/Badge.tsx`, `Button.tsx`, `Card.tsx`, `Switch.tsx`
+  - `desktop/src/components/layout/AppShell.tsx`, `StatusBar.tsx`
+  - `desktop/src/pages/HomePage.tsx`, `VoicePage.tsx`, `SettingsPage.tsx`, `NudgePage.tsx`, `PlaceholderPage.tsx`
+  - `desktop/src/__tests__/setup.ts`, `App.test.tsx`
+  - `desktop/src-tauri/Cargo.toml`, `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`
+  - `desktop/src-tauri/icons/32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico`
+  - `desktop/src-tauri/resources/backend/README.txt`
+  - `desktop/src-tauri/src/main.rs`, `lib.rs`, `sidecar.rs`, `tray.rs`, `nudge.rs`
+  - `scripts/build_sidecar.ps1`, `scripts/dev_desktop.ps1`
+  - `docs/decisions/ADR-0003-desktop-bridge-and-sidecar.md`
+  - `.github/workflows/desktop-ci.yml`
+- **Files Modified:**
+  - `backend/pyproject.toml` (bumped to `0.3.0`; added `fastapi`, `uvicorn[standard]`, `tomli-w`, `httpx`, `[packaging]` `pyinstaller`)
+  - `backend/infinity/__init__.py` (`__version__ = "0.3.0"`)
+  - `backend/infinity/__main__.py` (added `serve` subcommand with `--host`, `--port`, `--token-stdin`, `--no-console-log`)
+  - `backend/infinity/config/settings.py` (added `DesktopSettings` with `auto_start_voice = False` Standby default)
+  - `backend/infinity/automation/app_registry.py` (added `AppRegistry.entries()`)
+  - `backend/infinity/core/events.py` (added `unsubscribe`, `subscribe_all`, and UI/settings event constants)
+  - `backend/tests/unit/test_cli.py`
+  - `scripts/check.ps1`, `.gitignore`
+  - `README.md`, `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `FUTURE_SCOPE.md` (`FS-003` marked Completed), `docs/implementation-roadmap.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Built hardened loopback API (`127.0.0.1:0`, stdin per-launch bearer token, constant-time Bearer auth, pure ASGI `HostHeaderMiddleware`, strict Tauri-origin CORS, first-message authenticated WebSocket `/api/v1/events`) and thread-safe `BackendRuntime` defaulting to Standby on launch.
+  - Added atomic TOML persistence (`writer.py`) with Pydantic validation before disk writes.
+  - Built thin Tauri 2 Rust shell (`sidecar.rs` with Win32 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object cleanup, `tray.rs`, `nudge.rs`, single-instance, autostart, and OS notifications).
+  - Built solid-color dark/light React + TypeScript desktop interface (Home workspace, Voice Assistant, Settings with interactive 3-second Mic & STT calibration, and bottom-right interactive Nudge window).
+  - Packaged standalone PyInstaller `--onedir` sidecar (`infinity-backend.exe` + `_internal/`, `367.9 MB`) and updated unified quality scripts and CI.
+- **Tests Performed:**
+  - Full quality suite: `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+  - PyInstaller `--onedir` build (`.\scripts\build_sidecar.ps1`) + standalone packaged sidecar E2E smoke test (`INFINITY_READY`, 401 unauth check, authenticated `/api/v1/health`, `/api/v1/apps`, `/api/v1/commands`, `/api/v1/shutdown` exit 0)
+- **Test Results:**
+  - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (65 files formatted)
+  - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
+  - `pytest` (backend unit + integration): **134 passed** (132 unit + live sidecar E2E + real-model CUDA voice round-trip), **92% coverage** across `infinity`
+  - Frontend: `tsc --noEmit` Passed (0 errors); `vitest run` **3 passed**; `vite build` Passed (3.98 s)
+  - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
+  - Packaged PyInstaller `--onedir` sidecar (`367.9 MB`): Ready on `127.0.0.1` in `5.27 s`, authenticated endpoints & clean exit `0` verified
+- **Current Status:** Completed (ready for interactive desktop walkthrough on `feature/phase2-desktop-app`)
