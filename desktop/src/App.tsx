@@ -7,21 +7,11 @@ import { HomePage } from "@/pages/HomePage";
 import { NudgePage } from "@/pages/NudgePage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { SettingsPage } from "@/pages/SettingsPage";
+import { TasksPage } from "@/pages/TasksPage";
 import { VoicePage } from "@/pages/VoicePage";
 import { useAppStore } from "@/stores/appStore";
 
 const UPCOMING_META = {
-  tasks: {
-    title: "Task Management",
-    phase: "Phase 4",
-    description:
-      "Offline-first SQLite task manager with priorities, deadlines, completion progress, and optional Supabase sync.",
-    deliverables: [
-      "SQLite + SQLAlchemy 2 + Alembic local persistence",
-      "Task CRUD, priorities, deadlines, and daily completion metrics",
-      "Optional authenticated Supabase outbox sync and data export/delete",
-    ],
-  },
   activity: {
     title: "Activity Monitor",
     phase: "Phase 6",
@@ -106,6 +96,8 @@ export function App() {
     content = <VoicePage />;
   } else if (activeSection === "automation") {
     content = <AutomationPage />;
+  } else if (activeSection === "tasks") {
+    content = <TasksPage />;
   } else if (activeSection === "settings") {
     content = <SettingsPage />;
   } else if (activeSection !== "home") {

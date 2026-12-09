@@ -1,4 +1,13 @@
-import { AppWindow, CornerDownLeft, Cpu, Mic, Terminal, Volume2 } from "lucide-react";
+import {
+  AppWindow,
+  CheckCircle2,
+  Circle,
+  CornerDownLeft,
+  Cpu,
+  Mic,
+  Terminal,
+  Volume2,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -8,7 +17,18 @@ import { useAppStore } from "@/stores/appStore";
 const QUICK_COMMANDS = ["What time is it?", "What's today's date?", "Open Notepad", "Help"];
 
 export function HomePage() {
-  const { status, voice, apps, activity, commandBusy, sendCommand } = useAppStore();
+  const {
+    status,
+    voice,
+    apps,
+    tasks,
+    taskSummary,
+    activity,
+    commandBusy,
+    sendCommand,
+    completeTask,
+    setActiveSection,
+  } = useAppStore();
   const [commandText, setCommandText] = useState("");
   const [speakReply, setSpeakReply] = useState(false);
 
@@ -205,6 +225,58 @@ export function HomePage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Tasks Snapshot */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <CardTitle>Tasks Overview</CardTitle>
+            <Badge tone="neutral">{taskSummary?.pending ?? 0} pending</Badge>
+            <Badge tone="ok">{taskSummary?.completion_pct ?? 0}% complete</Badge>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => setActiveSection("tasks")}>
+            Open Tasks
+          </Button>
+        </CardHeader>
+        <CardContent className="p-0">
+          {tasks.filter((t) => t.status !== "done").length === 0 ? (
+            <div className="px-4 py-5 text-center text-xs text-[var(--text-muted)]">
+              No pending tasks. Say &ldquo;add task ...&rdquo; or open the Tasks tab to create one.
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--border-subtle)]">
+              {tasks
+                .filter((t) => t.status !== "done")
+                .slice(0, 4)
+                .map((task) => (
+                  <li key={task.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void completeTask(task.id)}
+                        aria-label={`Complete ${task.title}`}
+                        className="text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                      >
+                        {task.status === "done" ? (
+                          <CheckCircle2 className="h-4 w-4 text-[var(--status-ok)]" />
+                        ) : (
+                          <Circle className="h-4 w-4" />
+                        )}
+                      </button>
+                      <span className="font-medium text-[var(--text-primary)]">{task.title}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Badge tone={task.priority === "urgent" ? "error" : "neutral"}>
+                        {task.priority}
+                      </Badge>
+                      <Badge tone="neutral">{task.category}</Badge>
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

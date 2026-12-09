@@ -26,15 +26,23 @@ from infinity.api.schemas import (
     FolderBookmarkUpsertRequest,
     GmailShortcutUpsertRequest,
     HealthResponse,
+    LocalDataExport,
     MicTestResponse,
     ModelDownloadResponse,
     ModelsStatusResponse,
     OpenBrowserProfileRequest,
     PlacementTemplateRequest,
+    PurgeDataResponse,
     SettingsPatchRequest,
     SettingsResponse,
     ShortcutsResponse,
     StatusResponse,
+    SyncSettingsView,
+    SyncStatus,
+    TaskCreateRequest,
+    TaskRecord,
+    TasksResponse,
+    TaskUpdateRequest,
     VoiceActionResponse,
     VoiceLifecycleStatus,
     VoiceSettingsView,
@@ -65,6 +73,11 @@ from infinity.core.events import (
     VOICE_TRANSCRIPTION,
     EventBus,
 )
+from infinity.database.data_transfer import export_local_data, purge_local_tasks
+from infinity.database.task_repository import TaskCategory, TaskPriority, TaskStatus
+from infinity.sync.credentials import SecretStore
+from infinity.sync.supabase_client import validate_supabase_url
+from infinity.sync.sync_service import ClientFactory
 from infinity.utils.logging import configure_logging
 from infinity.voice.microphone import (
     AudioInputDevice,
@@ -221,6 +234,8 @@ class BackendRuntime:
         file_controller: FileController | None = None,
         app_discoverer: Callable[[set[str], bool], list[DiscoveredApp]] | None = None,
         profile_discoverer: Callable[[], list[BrowserProfile]] | None = None,
+        secret_store: SecretStore | None = None,
+        sync_client_factory: ClientFactory | None = None,
         on_shutdown_requested: Callable[[], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -234,9 +249,15 @@ class BackendRuntime:
             browser_controller=browser_controller,
             file_controller=file_controller,
             profile_discoverer=resolved_profile_discoverer,
+            secret_store=secret_store,
+            sync_client_factory=sync_client_factory,
         )
         self._assistant = components.assistant
         self._events = components.events
+        self._db = components.db
+        self._task_repo = components.task_repo
+        self._task_service = components.task_service
+        self._sync_service = components.sync_service
         self._app_store = components.app_store
         self._automation_store = components.automation_store
         self._browser_controller = components.browser_controller
@@ -276,6 +297,7 @@ class BackendRuntime:
 
     def start_background_tasks(self) -> None:
         """Start optional background services configured for desktop launch."""
+        self._sync_service.start_scheduler()
         if self.settings.desktop.auto_start_voice:
             logger.info("Auto-starting voice pipeline per desktop settings.")
             self.start_voice()
@@ -440,6 +462,8 @@ class BackendRuntime:
         """Return initial state payload pushed immediately after WebSocket auth."""
         return {
             "voice": self.voice_state().model_dump(),
+            "tasks_summary": self._task_service.summary().model_dump(),
+            "sync_status": self._sync_service.status().model_dump(),
             "recent_activity": [item.model_dump() for item in list(self._activity)[:20]],
         }
 
@@ -891,12 +915,24 @@ class BackendRuntime:
                 minimize_to_tray=settings.desktop.minimize_to_tray,
                 notifications_enabled=settings.desktop.notifications_enabled,
             ),
+            sync=SyncSettingsView(
+                enabled=settings.sync.enabled,
+                supabase_url=settings.sync.supabase_url,
+                supabase_anon_key=settings.sync.supabase_anon_key,
+                auto_sync_interval_s=settings.sync.auto_sync_interval_s,
+            ),
             restart_required_for_voice=restart_required_for_voice,
         )
 
     def update_settings(self, patch: SettingsPatchRequest) -> SettingsResponse:
         raw_updates = patch.model_dump(exclude_unset=True)
         voice_changed = "voice" in raw_updates and bool(raw_updates["voice"])
+        sync_updates = raw_updates.get("sync")
+        if isinstance(sync_updates, dict) and "supabase_url" in sync_updates:
+            candidate_url = str(sync_updates["supabase_url"] or "").strip()
+            sync_updates["supabase_url"] = (
+                validate_supabase_url(candidate_url) if candidate_url else ""
+            )
 
         updated_settings = update_config_file(raw_updates)
         configure_logging(updated_settings)
@@ -908,13 +944,103 @@ class BackendRuntime:
             self._workflow_store.reload()
             voice_active = self._voice_status not in {"standby", "stopped", "error"}
 
+        self._sync_service.update_settings(updated_settings)
         response = self.settings_view(restart_required_for_voice=voice_changed and voice_active)
         self._events.publish(SETTINGS_UPDATED, response.model_dump())
         return response
 
+    def list_tasks(
+        self,
+        *,
+        status: TaskStatus | None = None,
+        priority: TaskPriority | None = None,
+        category: TaskCategory | None = None,
+        search: str | None = None,
+    ) -> TasksResponse:
+        return TasksResponse(
+            tasks=self._task_service.list_tasks(
+                status=status,
+                priority=priority,
+                category=category,
+                search=search,
+            ),
+            summary=self._task_service.summary(),
+        )
+
+    def create_task(self, req: TaskCreateRequest) -> TaskRecord:
+        return self._task_service.create_task(
+            title=req.title,
+            description=req.description,
+            status=req.status,
+            priority=req.priority,
+            category=req.category,
+            due_at=req.due_at,
+            estimated_minutes=req.estimated_minutes,
+        )
+
+    def update_task(self, task_id: str, req: TaskUpdateRequest) -> TaskRecord:
+        task = self._task_service.update_task(
+            task_id,
+            title=req.title,
+            description=req.description,
+            status=req.status,
+            priority=req.priority,
+            category=req.category,
+            due_at=req.due_at,
+            clear_due_at=req.clear_due_at,
+            estimated_minutes=req.estimated_minutes,
+            clear_estimated_minutes=req.clear_estimated_minutes,
+        )
+        if task is None:
+            raise LookupError(f"Task '{task_id}' was not found.")
+        return task
+
+    def complete_task(self, task_id: str) -> TaskRecord:
+        task = self._task_service.complete_task(task_id)
+        if task is None:
+            raise LookupError(f"Task '{task_id}' was not found.")
+        return task
+
+    def reopen_task(self, task_id: str) -> TaskRecord:
+        task = self._task_service.reopen_task(task_id)
+        if task is None:
+            raise LookupError(f"Task '{task_id}' was not found.")
+        return task
+
+    def delete_task(self, task_id: str) -> TaskRecord:
+        task = self._task_service.delete_task(task_id)
+        if task is None:
+            raise LookupError(f"Task '{task_id}' was not found.")
+        return task
+
+    def sync_status(self) -> SyncStatus:
+        return self._sync_service.status()
+
+    def sync_login(self, email: str, password: str) -> SyncStatus:
+        return self._sync_service.sign_in(email, password)
+
+    def sync_logout(self) -> SyncStatus:
+        return self._sync_service.sign_out()
+
+    def sync_now(self) -> SyncStatus:
+        return self._sync_service.sync_now()
+
+    def export_data(self) -> LocalDataExport:
+        return export_local_data(self.settings, self._task_repo)
+
+    def purge_tasks(self) -> PurgeDataResponse:
+        deleted = purge_local_tasks(self._task_repo)
+        self._task_service.notify_changed(action="purged")
+        return PurgeDataResponse(
+            deleted_count=deleted,
+            summary=self._task_service.summary(),
+        )
+
     def shutdown(self) -> None:
-        """Cleanly stop active voice threads during server teardown."""
+        """Cleanly stop active voice threads, sync scheduler, and SQLite engine."""
+        self._sync_service.stop_scheduler()
         self.stop_voice()
+        self._db.dispose()
 
     def request_shutdown(self) -> None:
         """Stop voice services and signal the hosting ASGI server to exit."""

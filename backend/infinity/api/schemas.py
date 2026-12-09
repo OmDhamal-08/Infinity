@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -14,6 +15,15 @@ from infinity.automation.workflow_engine import (
     WorkflowRunResult,
     WorkflowStep,
 )
+from infinity.database.data_transfer import LocalDataExport
+from infinity.database.task_repository import (
+    TaskCategory,
+    TaskPriority,
+    TaskRecord,
+    TaskStatus,
+)
+from infinity.productivity.task_service import TaskSummary
+from infinity.sync.sync_service import SyncStatus
 
 VoiceLifecycleStatus = Literal[
     "standby",
@@ -179,6 +189,47 @@ class PlacementTemplateRequest(BaseModel):
     workspace_folder: str = "Documents"
 
 
+class TaskCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    status: TaskStatus = "todo"
+    priority: TaskPriority = "medium"
+    category: TaskCategory = "other"
+    due_at: datetime | None = None
+    estimated_minutes: int | None = Field(default=None, ge=1, le=1440)
+
+
+class TaskUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    status: TaskStatus | None = None
+    priority: TaskPriority | None = None
+    category: TaskCategory | None = None
+    due_at: datetime | None = None
+    clear_due_at: bool = False
+    estimated_minutes: int | None = Field(default=None, ge=1, le=1440)
+    clear_estimated_minutes: bool = False
+
+
+class TasksResponse(BaseModel):
+    tasks: list[TaskRecord]
+    summary: TaskSummary
+
+
+class SyncLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=512)
+
+
+class PurgeDataRequest(BaseModel):
+    confirm: bool = False
+
+
+class PurgeDataResponse(BaseModel):
+    deleted_count: int
+    summary: TaskSummary
+
+
 __all__ = [
     "ActionResultResponse",
     "ActivityItem",
@@ -197,17 +248,29 @@ __all__ = [
     "GmailShortcut",
     "GmailShortcutUpsertRequest",
     "HealthResponse",
+    "LocalDataExport",
     "MicTestRequest",
     "MicTestResponse",
     "ModelDownloadResponse",
     "ModelsStatusResponse",
     "OpenBrowserProfileRequest",
     "PlacementTemplateRequest",
+    "PurgeDataRequest",
+    "PurgeDataResponse",
     "SettingsPatchRequest",
     "SettingsResponse",
     "ShortcutsResponse",
     "ShutdownResponse",
     "StatusResponse",
+    "SyncLoginRequest",
+    "SyncSettingsPatch",
+    "SyncSettingsView",
+    "SyncStatus",
+    "TaskCreateRequest",
+    "TaskRecord",
+    "TaskSummary",
+    "TaskUpdateRequest",
+    "TasksResponse",
     "VoiceActionResponse",
     "VoiceLifecycleStatus",
     "VoiceSettingsPatch",
@@ -296,11 +359,19 @@ class DesktopSettingsView(BaseModel):
     notifications_enabled: bool
 
 
+class SyncSettingsView(BaseModel):
+    enabled: bool
+    supabase_url: str
+    supabase_anon_key: str
+    auto_sync_interval_s: int
+
+
 class SettingsResponse(BaseModel):
     environment: Literal["development", "production"]
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
     voice: VoiceSettingsView
     desktop: DesktopSettingsView
+    sync: SyncSettingsView
     restart_required_for_voice: bool = False
 
 
@@ -328,10 +399,18 @@ class DesktopSettingsPatch(BaseModel):
     notifications_enabled: bool | None = None
 
 
+class SyncSettingsPatch(BaseModel):
+    enabled: bool | None = None
+    supabase_url: str | None = None
+    supabase_anon_key: str | None = None
+    auto_sync_interval_s: int | None = Field(default=None, ge=15, le=3600)
+
+
 class SettingsPatchRequest(BaseModel):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] | None = None
     voice: VoiceSettingsPatch | None = None
     desktop: DesktopSettingsPatch | None = None
+    sync: SyncSettingsPatch | None = None
 
 
 class ShutdownResponse(BaseModel):

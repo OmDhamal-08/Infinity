@@ -1,4 +1,4 @@
-"""Composition root wiring settings, automation stores, tools, assistant, and voice pipeline."""
+"""Composition root wiring settings, DB, automation, sync, tools, and voice."""
 
 from __future__ import annotations
 
@@ -30,7 +30,18 @@ from infinity.core.tools.browser_tools import (
 )
 from infinity.core.tools.file_tools import CreateFolderTool, OpenFileTool, OpenFolderTool
 from infinity.core.tools.system_tools import GetDateTool, GetTimeTool
+from infinity.core.tools.task_tools import (
+    CompleteTaskTool,
+    CreateTaskTool,
+    DeleteTaskTool,
+    ListTasksTool,
+)
 from infinity.core.tools.workflow_tools import RunWorkflowTool
+from infinity.database.engine import DatabaseManager
+from infinity.database.task_repository import TaskRepository
+from infinity.productivity.task_service import TaskService
+from infinity.sync.credentials import SecretStore
+from infinity.sync.sync_service import ClientFactory, SyncService
 from infinity.voice.chime import play_chime
 from infinity.voice.microphone import MicrophoneStream
 from infinity.voice.model_manager import ModelManager
@@ -43,11 +54,15 @@ from infinity.voice.wake_word import create_wake_word_detector
 
 @dataclass(frozen=True)
 class CoreComponents:
-    """Bundled Phase 1-3 stores, controllers, tool registry, assistant, and event bus."""
+    """Bundled Phase 1-4 persistence, services, controllers, tool registry, and assistant."""
 
     assistant: Assistant
     events: EventBus
     tool_registry: ToolRegistry
+    db: DatabaseManager
+    task_repo: TaskRepository
+    task_service: TaskService
+    sync_service: SyncService
     app_store: AppStore
     app_controller: AppController
     automation_store: AutomationStore
@@ -65,9 +80,30 @@ def build_core_components(
     browser_controller: BrowserController | None = None,
     file_controller: FileController | None = None,
     profile_discoverer: Callable[[], list[BrowserProfile]] = discover_browser_profiles,
+    secret_store: SecretStore | None = None,
+    sync_client_factory: ClientFactory | None = None,
 ) -> CoreComponents:
-    """Wire all local stores, controllers, allowlisted tools, TargetResolver, and Assistant."""
+    """Wire all local stores, SQLite DB, SyncService, tools, TargetResolver, and Assistant."""
     bus = events if events is not None else EventBus()
+    db = DatabaseManager(settings.resolved_db_file)
+    task_repo = TaskRepository(db)
+
+    sync_holder: list[SyncService] = []
+    task_service = TaskService(
+        task_repo,
+        bus,
+        should_enqueue_sync=lambda: bool(sync_holder and sync_holder[0].is_enabled()),
+    )
+    sync_service = SyncService(
+        settings,
+        task_repo,
+        task_service,
+        bus,
+        secret_store=secret_store,
+        client_factory=sync_client_factory,
+    )
+    sync_holder.append(sync_service)
+
     app_store = AppStore(settings.resolved_apps_file)
     automation_store = AutomationStore(settings.resolved_automation_file)
     workflow_store = WorkflowStore(settings.resolved_workflows_file)
@@ -91,6 +127,10 @@ def build_core_components(
     tool_registry.register(OpenFileTool(file_ctrl))
     tool_registry.register(CreateFolderTool(file_ctrl))
     tool_registry.register(RunWorkflowTool(workflow_store, workflow_engine))
+    tool_registry.register(CreateTaskTool(task_service))
+    tool_registry.register(ListTasksTool(task_service))
+    tool_registry.register(CompleteTaskTool(task_service))
+    tool_registry.register(DeleteTaskTool(task_service))
 
     resolver = TargetResolver(
         app_store=app_store,
@@ -103,6 +143,10 @@ def build_core_components(
         assistant=assistant,
         events=bus,
         tool_registry=tool_registry,
+        db=db,
+        task_repo=task_repo,
+        task_service=task_service,
+        sync_service=sync_service,
         app_store=app_store,
         app_controller=apps_ctrl,
         automation_store=automation_store,
@@ -117,7 +161,7 @@ def build_assistant(
     settings: Settings,
     events: EventBus | None = None,
 ) -> tuple[Assistant, EventBus]:
-    """Build an Assistant wired with all local Phase 1-3 tools."""
+    """Build an Assistant wired with all local Phase 1-4 tools."""
     components = build_core_components(settings, events=events)
     return components.assistant, components.events
 

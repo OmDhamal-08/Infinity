@@ -10,9 +10,10 @@ import sys
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, WebSocket, status
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
@@ -34,17 +35,26 @@ from infinity.api.schemas import (
     GmailShortcut,
     GmailShortcutUpsertRequest,
     HealthResponse,
+    LocalDataExport,
     MicTestRequest,
     MicTestResponse,
     ModelDownloadResponse,
     ModelsStatusResponse,
     OpenBrowserProfileRequest,
     PlacementTemplateRequest,
+    PurgeDataRequest,
+    PurgeDataResponse,
     SettingsPatchRequest,
     SettingsResponse,
     ShortcutsResponse,
     ShutdownResponse,
     StatusResponse,
+    SyncLoginRequest,
+    SyncStatus,
+    TaskCreateRequest,
+    TaskRecord,
+    TasksResponse,
+    TaskUpdateRequest,
     VoiceActionResponse,
     VoiceStateResponse,
     WebsiteBookmark,
@@ -61,6 +71,8 @@ from infinity.api.security import (
 )
 from infinity.automation.app_registry import AppRegistryError
 from infinity.config.settings import Settings
+from infinity.database.task_repository import TaskCategory, TaskPriority, TaskStatus
+from infinity.sync.supabase_client import SupabaseError
 from infinity.voice.microphone import MicrophoneError
 from infinity.voice.model_manager import ModelNotFoundError
 
@@ -397,11 +409,139 @@ def create_app(
     async def patch_settings(req: SettingsPatchRequest) -> SettingsResponse:
         try:
             return await asyncio.to_thread(runtime.update_settings, req)
-        except ValidationError as exc:
+        except (ValidationError, ValueError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(exc),
             ) from exc
+
+    @app.get("/api/v1/tasks", response_model=TasksResponse, dependencies=[auth_dep])
+    async def list_tasks(
+        task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+        priority: TaskPriority | None = None,
+        category: TaskCategory | None = None,
+        search: str | None = None,
+    ) -> TasksResponse:
+        return await asyncio.to_thread(
+            runtime.list_tasks,
+            status=task_status,
+            priority=priority,
+            category=category,
+            search=search,
+        )
+
+    @app.post(
+        "/api/v1/tasks",
+        response_model=TaskRecord,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[auth_dep],
+    )
+    async def create_task(req: TaskCreateRequest) -> TaskRecord:
+        try:
+            return await asyncio.to_thread(runtime.create_task, req)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.patch("/api/v1/tasks/{task_id}", response_model=TaskRecord, dependencies=[auth_dep])
+    async def update_task(task_id: str, req: TaskUpdateRequest) -> TaskRecord:
+        try:
+            return await asyncio.to_thread(runtime.update_task, task_id, req)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.post(
+        "/api/v1/tasks/{task_id}/complete",
+        response_model=TaskRecord,
+        dependencies=[auth_dep],
+    )
+    async def complete_task(task_id: str) -> TaskRecord:
+        try:
+            return await asyncio.to_thread(runtime.complete_task, task_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.post(
+        "/api/v1/tasks/{task_id}/reopen",
+        response_model=TaskRecord,
+        dependencies=[auth_dep],
+    )
+    async def reopen_task(task_id: str) -> TaskRecord:
+        try:
+            return await asyncio.to_thread(runtime.reopen_task, task_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/tasks/{task_id}", response_model=TaskRecord, dependencies=[auth_dep])
+    async def delete_task(task_id: str) -> TaskRecord:
+        try:
+            return await asyncio.to_thread(runtime.delete_task, task_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.get("/api/v1/sync/status", response_model=SyncStatus, dependencies=[auth_dep])
+    async def get_sync_status() -> SyncStatus:
+        return await asyncio.to_thread(runtime.sync_status)
+
+    @app.post("/api/v1/sync/login", response_model=SyncStatus, dependencies=[auth_dep])
+    async def sync_login(req: SyncLoginRequest) -> SyncStatus:
+        try:
+            return await asyncio.to_thread(runtime.sync_login, req.email, req.password)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except SupabaseError as exc:
+            code = (
+                status.HTTP_401_UNAUTHORIZED
+                if exc.status_code in {400, 401, 403}
+                else status.HTTP_502_BAD_GATEWAY
+            )
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    @app.post("/api/v1/sync/logout", response_model=SyncStatus, dependencies=[auth_dep])
+    async def sync_logout() -> SyncStatus:
+        return await asyncio.to_thread(runtime.sync_logout)
+
+    @app.post("/api/v1/sync/now", response_model=SyncStatus, dependencies=[auth_dep])
+    async def sync_now() -> SyncStatus:
+        try:
+            return await asyncio.to_thread(runtime.sync_now)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except SupabaseError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(exc),
+            ) from exc
+
+    @app.get("/api/v1/data/export", response_model=LocalDataExport, dependencies=[auth_dep])
+    async def export_data() -> LocalDataExport:
+        return await asyncio.to_thread(runtime.export_data)
+
+    @app.post(
+        "/api/v1/data/purge-tasks",
+        response_model=PurgeDataResponse,
+        dependencies=[auth_dep],
+    )
+    async def purge_tasks(req: PurgeDataRequest) -> PurgeDataResponse:
+        if not req.confirm:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Confirmation is required before deleting all local tasks.",
+            )
+        return await asyncio.to_thread(runtime.purge_tasks)
 
     @app.websocket("/api/v1/events")
     async def ws_events(websocket: WebSocket) -> None:

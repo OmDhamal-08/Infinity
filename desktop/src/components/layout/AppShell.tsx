@@ -26,11 +26,11 @@ const ACTIVE_NAV: NavItem[] = [
   { id: "home", label: "Home", icon: Home },
   { id: "voice", label: "Voice Assistant", icon: Mic },
   { id: "automation", label: "Automation", icon: Workflow },
+  { id: "tasks", label: "Tasks", icon: CheckSquare },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
 const UPCOMING_NAV: NavItem[] = [
-  { id: "tasks", label: "Tasks", icon: CheckSquare, phase: "P4" },
   { id: "activity", label: "Activity", icon: Activity, phase: "P6" },
   { id: "focus", label: "Focus Manager", icon: Timer, phase: "P7" },
   { id: "analytics", label: "Analytics", icon: BarChart3, phase: "P7" },

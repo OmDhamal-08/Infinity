@@ -60,6 +60,12 @@ const MOCK_SETTINGS: SettingsResponse = {
     minimize_to_tray: true,
     notifications_enabled: true,
   },
+  sync: {
+    enabled: false,
+    supabase_url: "",
+    supabase_anon_key: "",
+    auto_sync_interval_s: 120,
+  },
 };
 
 describe("Infinity desktop UI", () => {
@@ -83,6 +89,9 @@ describe("Infinity desktop UI", () => {
         },
       ],
       devices: [],
+      tasks: [],
+      taskSummary: null,
+      syncStatus: null,
       activity: [],
       liveTranscripts: [],
       notice: null,

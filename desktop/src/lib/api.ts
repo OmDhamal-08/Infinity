@@ -21,6 +21,16 @@ import type {
   SettingsResponse,
   ShortcutsResponse,
   StatusResponse,
+  SyncStatus,
+  TaskCategory,
+  TaskCreateRequest,
+  TaskItem,
+  TaskPriority,
+  TaskStatus,
+  TasksResponse,
+  TaskUpdateRequest,
+  LocalDataExport,
+  PurgeDataResponse,
   VoiceActionResponse,
   VoiceStateResponse,
   WebsiteBookmark,
@@ -262,6 +272,87 @@ export class InfinityApiClient {
     return this.request<SettingsResponse>("/api/v1/settings", {
       method: "PATCH",
       body: JSON.stringify(patch),
+    });
+  }
+
+  getTasks(filters?: {
+    status?: TaskStatus;
+    priority?: TaskPriority;
+    category?: TaskCategory;
+    search?: string;
+  }): Promise<TasksResponse> {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.priority) params.set("priority", filters.priority);
+    if (filters?.category) params.set("category", filters.category);
+    if (filters?.search?.trim()) params.set("search", filters.search.trim());
+    const query = params.toString();
+    return this.request<TasksResponse>(`/api/v1/tasks${query ? `?${query}` : ""}`);
+  }
+
+  createTask(req: TaskCreateRequest): Promise<TaskItem> {
+    return this.request<TaskItem>("/api/v1/tasks", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  updateTask(taskId: string, req: TaskUpdateRequest): Promise<TaskItem> {
+    return this.request<TaskItem>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(req),
+    });
+  }
+
+  completeTask(taskId: string): Promise<TaskItem> {
+    return this.request<TaskItem>(`/api/v1/tasks/${encodeURIComponent(taskId)}/complete`, {
+      method: "POST",
+    });
+  }
+
+  reopenTask(taskId: string): Promise<TaskItem> {
+    return this.request<TaskItem>(`/api/v1/tasks/${encodeURIComponent(taskId)}/reopen`, {
+      method: "POST",
+    });
+  }
+
+  deleteTask(taskId: string): Promise<TaskItem> {
+    return this.request<TaskItem>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  getSyncStatus(): Promise<SyncStatus> {
+    return this.request<SyncStatus>("/api/v1/sync/status");
+  }
+
+  syncLogin(email: string, password: string): Promise<SyncStatus> {
+    return this.request<SyncStatus>("/api/v1/sync/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+  }
+
+  syncLogout(): Promise<SyncStatus> {
+    return this.request<SyncStatus>("/api/v1/sync/logout", {
+      method: "POST",
+    });
+  }
+
+  syncNow(): Promise<SyncStatus> {
+    return this.request<SyncStatus>("/api/v1/sync/now", {
+      method: "POST",
+    });
+  }
+
+  exportLocalData(): Promise<LocalDataExport> {
+    return this.request<LocalDataExport>("/api/v1/data/export");
+  }
+
+  purgeLocalTasks(): Promise<PurgeDataResponse> {
+    return this.request<PurgeDataResponse>("/api/v1/data/purge-tasks", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
     });
   }
 }

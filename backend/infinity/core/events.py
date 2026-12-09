@@ -23,6 +23,8 @@ SYSTEM_STATUS = "system.status"
 WORKFLOW_STARTED = "workflow.started"
 WORKFLOW_STEP_COMPLETED = "workflow.step_completed"
 WORKFLOW_COMPLETED = "workflow.completed"
+TASKS_UPDATED = "tasks.updated"
+SYNC_STATUS_CHANGED = "sync.status_changed"
 
 
 class EventBus:
