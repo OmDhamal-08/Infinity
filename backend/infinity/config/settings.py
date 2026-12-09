@@ -73,6 +73,18 @@ class SyncSettings(BaseModel):
     auto_sync_interval_s: int = Field(default=300, ge=30, le=3600)
 
 
+class AISettings(BaseModel):
+    """Optional Gemini AI routing and confirmation preferences."""
+
+    enabled: bool = False
+    model: str = "gemini-3.6-flash"
+    confirmation_mode: Literal["destructive", "all"] = "destructive"
+    max_plan_steps: int = Field(default=6, ge=1, le=12)
+    timeout_s: float = Field(default=20.0, ge=5.0, le=90.0)
+    temperature: float = Field(default=0.1, ge=0.0, le=1.0)
+    privacy_notice_acknowledged: bool = False
+
+
 class Settings(BaseSettings):
     """Runtime settings for the Infinity backend."""
 
@@ -97,6 +109,7 @@ class Settings(BaseSettings):
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
     sync: SyncSettings = Field(default_factory=SyncSettings)
+    ai: AISettings = Field(default_factory=AISettings)
 
     @property
     def resolved_data_dir(self) -> Path:

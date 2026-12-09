@@ -6,7 +6,7 @@ import logging
 from typing import Protocol
 
 import keyring
-from keyring.errors import KeyringError, PasswordDeleteError
+from keyring.errors import PasswordDeleteError
 
 logger = logging.getLogger("infinity.sync.credentials")
 
@@ -28,7 +28,7 @@ class KeyringSecretStore:
     def get(self, key: str) -> str | None:
         try:
             return keyring.get_password(self._service_name, key)
-        except KeyringError:
+        except Exception:
             logger.warning("Failed to read secret '%s' from system keyring.", key, exc_info=True)
             return None
 
@@ -40,7 +40,7 @@ class KeyringSecretStore:
             keyring.delete_password(self._service_name, key)
         except PasswordDeleteError:
             pass
-        except KeyringError:
+        except Exception:
             logger.debug("Ignoring keyring delete error for '%s'.", key, exc_info=True)
 
 

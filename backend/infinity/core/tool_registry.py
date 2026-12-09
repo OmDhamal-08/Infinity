@@ -54,6 +54,10 @@ class ToolRegistry:
         """Return sorted registered tool names."""
         return sorted(self._tools)
 
+    def tools(self) -> list[Tool]:
+        """Return registered tools sorted by name."""
+        return [self._tools[name] for name in sorted(self._tools)]
+
     def invoke(
         self,
         name: str,

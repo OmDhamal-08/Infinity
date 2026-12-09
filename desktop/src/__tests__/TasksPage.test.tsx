@@ -13,6 +13,8 @@ const SAMPLE_TASKS: TaskItem[] = [
     status: "todo",
     priority: "high",
     category: "coding",
+    recurrence: "none",
+    recurrence_date: null,
     due_at: null,
     estimated_minutes: 45,
     completed_at: null,
@@ -28,6 +30,8 @@ const SAMPLE_TASKS: TaskItem[] = [
     status: "done",
     priority: "low",
     category: "work",
+    recurrence: "daily",
+    recurrence_date: "2026-12-08",
     due_at: null,
     estimated_minutes: 15,
     completed_at: "2026-12-08T11:00:00Z",
@@ -77,9 +81,11 @@ describe("TasksPage", () => {
     expect(screen.getByText("1 pending")).toBeInTheDocument();
     expect(screen.getByText("50% complete")).toBeInTheDocument();
     expect(screen.getByText("Finish Phase 4 SQLite schema")).toBeInTheDocument();
+    expect(screen.getByText("Daily", { selector: "span" })).toBeInTheDocument();
 
     const titleInput = screen.getByLabelText("Task title");
     await user.type(titleInput, "Review PR checks");
+    await user.selectOptions(screen.getByLabelText("New task repeat"), "daily");
     await user.click(screen.getByRole("button", { name: "Add Task" }));
 
     expect(createTask).toHaveBeenCalledWith(
@@ -87,6 +93,7 @@ describe("TasksPage", () => {
         title: "Review PR checks",
         priority: "medium",
         category: "work",
+        recurrence: "daily",
       }),
     );
 
@@ -95,5 +102,9 @@ describe("TasksPage", () => {
 
     await user.click(screen.getByLabelText("Delete Draft walkthrough notes"));
     expect(deleteTask).toHaveBeenCalledWith("t-2");
+
+    await user.selectOptions(screen.getByLabelText("Filter by repeat"), "daily");
+    expect(screen.queryByText("Finish Phase 4 SQLite schema")).not.toBeInTheDocument();
+    expect(screen.getByText("Draft walkthrough notes")).toBeInTheDocument();
   });
 });

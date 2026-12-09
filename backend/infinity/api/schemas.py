@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from infinity.ai.schemas import AIKeyView, AIModelInfo, AIStatus, PendingConfirmation
 from infinity.automation.app_discovery import DiscoveredApp
 from infinity.automation.automation_store import FolderBookmark, GmailShortcut, WebsiteBookmark
 from infinity.automation.browser_controller import BrowserKind, BrowserProfile
@@ -20,6 +21,7 @@ from infinity.database.task_repository import (
     TaskCategory,
     TaskPriority,
     TaskRecord,
+    TaskRecurrence,
     TaskStatus,
 )
 from infinity.productivity.task_service import TaskSummary
@@ -195,6 +197,7 @@ class TaskCreateRequest(BaseModel):
     status: TaskStatus = "todo"
     priority: TaskPriority = "medium"
     category: TaskCategory = "other"
+    recurrence: TaskRecurrence = "none"
     due_at: datetime | None = None
     estimated_minutes: int | None = Field(default=None, ge=1, le=1440)
 
@@ -205,6 +208,7 @@ class TaskUpdateRequest(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     category: TaskCategory | None = None
+    recurrence: TaskRecurrence | None = None
     due_at: datetime | None = None
     clear_due_at: bool = False
     estimated_minutes: int | None = Field(default=None, ge=1, le=1440)
@@ -230,7 +234,17 @@ class PurgeDataResponse(BaseModel):
     summary: TaskSummary
 
 
+class GeminiKeyRequest(BaseModel):
+    api_key: str = Field(min_length=10, max_length=256)
+    label: str = Field(default="", max_length=60)
+
+
 __all__ = [
+    "AIKeyView",
+    "AIModelInfo",
+    "AISettingsPatch",
+    "AISettingsView",
+    "AIStatus",
     "ActionResultResponse",
     "ActivityItem",
     "AppInfo",
@@ -245,6 +259,7 @@ __all__ = [
     "DiscoveredApp",
     "FolderBookmark",
     "FolderBookmarkUpsertRequest",
+    "GeminiKeyRequest",
     "GmailShortcut",
     "GmailShortcutUpsertRequest",
     "HealthResponse",
@@ -254,6 +269,7 @@ __all__ = [
     "ModelDownloadResponse",
     "ModelsStatusResponse",
     "OpenBrowserProfileRequest",
+    "PendingConfirmation",
     "PlacementTemplateRequest",
     "PurgeDataRequest",
     "PurgeDataResponse",
@@ -366,12 +382,23 @@ class SyncSettingsView(BaseModel):
     auto_sync_interval_s: int
 
 
+class AISettingsView(BaseModel):
+    enabled: bool
+    model: str
+    confirmation_mode: Literal["destructive", "all"]
+    max_plan_steps: int
+    timeout_s: float
+    temperature: float
+    privacy_notice_acknowledged: bool
+
+
 class SettingsResponse(BaseModel):
     environment: Literal["development", "production"]
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
     voice: VoiceSettingsView
     desktop: DesktopSettingsView
     sync: SyncSettingsView
+    ai: AISettingsView
     restart_required_for_voice: bool = False
 
 
@@ -406,11 +433,22 @@ class SyncSettingsPatch(BaseModel):
     auto_sync_interval_s: int | None = Field(default=None, ge=15, le=3600)
 
 
+class AISettingsPatch(BaseModel):
+    enabled: bool | None = None
+    model: str | None = Field(default=None, min_length=3, max_length=100)
+    confirmation_mode: Literal["destructive", "all"] | None = None
+    max_plan_steps: int | None = Field(default=None, ge=1, le=12)
+    timeout_s: float | None = Field(default=None, ge=5.0, le=90.0)
+    temperature: float | None = Field(default=None, ge=0.0, le=1.0)
+    privacy_notice_acknowledged: bool | None = None
+
+
 class SettingsPatchRequest(BaseModel):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] | None = None
     voice: VoiceSettingsPatch | None = None
     desktop: DesktopSettingsPatch | None = None
     sync: SyncSettingsPatch | None = None
+    ai: AISettingsPatch | None = None
 
 
 class ShutdownResponse(BaseModel):

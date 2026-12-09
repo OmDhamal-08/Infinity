@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from infinity.ai.orchestrator import AgentOrchestrator
 from infinity.automation.browser_controller import BrowserKind
 from infinity.automation.target_resolver import TargetKind, TargetResolver
 from infinity.core.command_router import CommandRouter
@@ -31,11 +32,13 @@ class Assistant:
         events: EventBus,
         *,
         resolver: TargetResolver | None = None,
+        agent: AgentOrchestrator | None = None,
     ) -> None:
         self._router = router
         self._registry = registry
         self._events = events
         self._resolver = resolver
+        self._agent = agent
 
     def handle_text(self, text: str) -> CommandResult:
         """Process a user text utterance and return a CommandResult."""
@@ -43,8 +46,21 @@ class Assistant:
         logger.debug("Handling user text: %r", text)
         self._events.publish(COMMAND_RECEIVED, {"has_text": bool(text.strip())})
 
+        if self._agent is not None:
+            confirm_result = self._agent.try_resolve_text_confirmation(text)
+            if confirm_result is not None:
+                self._events.publish(
+                    COMMAND_COMPLETED,
+                    {
+                        "intent": confirm_result.intent,
+                        "success": confirm_result.success,
+                        "control": confirm_result.control,
+                    },
+                )
+                return confirm_result
+
         intent = self._router.route(text)
-        result = self._dispatch(intent.name, intent.slots)
+        result = self._dispatch(intent.name, intent.slots, raw_text=text)
 
         self._events.publish(
             COMMAND_COMPLETED,
@@ -52,7 +68,13 @@ class Assistant:
         )
         return result
 
-    def _dispatch(self, intent_name: str, slots: dict[str, str]) -> CommandResult:
+    def _dispatch(
+        self,
+        intent_name: str,
+        slots: dict[str, str],
+        *,
+        raw_text: str = "",
+    ) -> CommandResult:
         if intent_name == "empty":
             return CommandResult(
                 success=False,
@@ -100,7 +122,7 @@ class Assistant:
         if intent_name == "open_app":
             query = slots.get("app", "")
             if self._resolver is not None:
-                return self._dispatch_resolved(query)
+                return self._dispatch_resolved(query, raw_text=raw_text)
             tool_res = self._registry.invoke("open_application", {"app_name": query})
             return CommandResult(
                 success=tool_res.success,
@@ -120,6 +142,7 @@ class Assistant:
                     query,
                     hint="browser_profile",
                     browser_hint=browser_hint,
+                    raw_text=raw_text,
                 )
             tool_res = self._registry.invoke(
                 "open_browser_profile",
@@ -135,7 +158,7 @@ class Assistant:
         if intent_name == "open_website":
             query = slots.get("query", "")
             if self._resolver is not None:
-                return self._dispatch_resolved(query, hint="website")
+                return self._dispatch_resolved(query, hint="website", raw_text=raw_text)
             tool_res = self._registry.invoke("open_url", {"url": query})
             return CommandResult(
                 success=tool_res.success,
@@ -172,6 +195,13 @@ class Assistant:
 
         if intent_name == "open_folder":
             tool_res = self._registry.invoke("open_folder", {"path": slots.get("path", "")})
+            if (
+                not tool_res.success
+                and self._agent is not None
+                and self._agent.is_ready()
+                and any(sep in raw_text.lower() for sep in (" and ", " then "))
+            ):
+                return self._agent.handle(raw_text)
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
@@ -180,7 +210,10 @@ class Assistant:
             )
 
         if intent_name == "create_task":
-            tool_res = self._registry.invoke("create_task", {"title": slots.get("title", "")})
+            tool_params: dict[str, object] = {"title": slots.get("title", "")}
+            if slots.get("recurrence") == "daily":
+                tool_params["recurrence"] = "daily"
+            tool_res = self._registry.invoke("create_task", tool_params)
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
@@ -216,6 +249,9 @@ class Assistant:
                 data=tool_res.data,
             )
 
+        if intent_name == "unknown" and self._agent is not None and self._agent.is_ready():
+            return self._agent.handle(raw_text)
+
         return CommandResult(
             success=False,
             message="Sorry, I can't do that yet.",
@@ -228,10 +264,18 @@ class Assistant:
         *,
         hint: TargetKind | None = None,
         browser_hint: BrowserKind | None = None,
+        raw_text: str = "",
     ) -> CommandResult:
         assert self._resolver is not None
         outcome = self._resolver.resolve(query, hint=hint, browser_hint=browser_hint)
         if outcome.status != "matched" or outcome.target is None:
+            if (
+                outcome.status == "not_found"
+                and self._agent is not None
+                and self._agent.is_ready()
+                and raw_text.strip()
+            ):
+                return self._agent.handle(raw_text)
             fallback_intent = (
                 "open_profile"
                 if hint == "browser_profile"

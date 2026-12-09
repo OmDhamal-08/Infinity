@@ -66,6 +66,15 @@ const MOCK_SETTINGS: SettingsResponse = {
     supabase_anon_key: "",
     auto_sync_interval_s: 120,
   },
+  ai: {
+    enabled: false,
+    model: "gemini-3.6-flash",
+    confirmation_mode: "destructive",
+    max_plan_steps: 6,
+    timeout_s: 20,
+    temperature: 0.1,
+    privacy_notice_acknowledged: false,
+  },
 };
 
 describe("Infinity desktop UI", () => {
@@ -92,6 +101,9 @@ describe("Infinity desktop UI", () => {
       tasks: [],
       taskSummary: null,
       syncStatus: null,
+      aiStatus: null,
+      aiModels: [],
+      pendingConfirmations: [],
       activity: [],
       liveTranscripts: [],
       notice: null,

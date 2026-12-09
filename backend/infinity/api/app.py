@@ -18,10 +18,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from infinity import __version__
+from infinity.ai.gemini_client import AIProviderError
 from infinity.api.events_ws import EventHub
 from infinity.api.runtime import BackendRuntime
 from infinity.api.schemas import (
     ActionResultResponse,
+    AIModelInfo,
+    AIStatus,
     AppInfo,
     AppUpsertRequest,
     AudioDeviceInfo,
@@ -32,6 +35,7 @@ from infinity.api.schemas import (
     DiscoveredApp,
     FolderBookmark,
     FolderBookmarkUpsertRequest,
+    GeminiKeyRequest,
     GmailShortcut,
     GmailShortcutUpsertRequest,
     HealthResponse,
@@ -41,6 +45,7 @@ from infinity.api.schemas import (
     ModelDownloadResponse,
     ModelsStatusResponse,
     OpenBrowserProfileRequest,
+    PendingConfirmation,
     PlacementTemplateRequest,
     PurgeDataRequest,
     PurgeDataResponse,
@@ -71,7 +76,12 @@ from infinity.api.security import (
 )
 from infinity.automation.app_registry import AppRegistryError
 from infinity.config.settings import Settings
-from infinity.database.task_repository import TaskCategory, TaskPriority, TaskStatus
+from infinity.database.task_repository import (
+    TaskCategory,
+    TaskPriority,
+    TaskRecurrence,
+    TaskStatus,
+)
 from infinity.sync.supabase_client import SupabaseError
 from infinity.voice.microphone import MicrophoneError
 from infinity.voice.model_manager import ModelNotFoundError
@@ -420,6 +430,7 @@ def create_app(
         task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
         priority: TaskPriority | None = None,
         category: TaskCategory | None = None,
+        recurrence: TaskRecurrence | None = None,
         search: str | None = None,
     ) -> TasksResponse:
         return await asyncio.to_thread(
@@ -427,6 +438,7 @@ def create_app(
             status=task_status,
             priority=priority,
             category=category,
+            recurrence=recurrence,
             search=search,
         )
 
@@ -542,6 +554,81 @@ def create_app(
                 detail="Confirmation is required before deleting all local tasks.",
             )
         return await asyncio.to_thread(runtime.purge_tasks)
+
+    @app.get("/api/v1/ai/status", response_model=AIStatus, dependencies=[auth_dep])
+    async def get_ai_status() -> AIStatus:
+        return runtime.ai_status()
+
+    @app.post("/api/v1/ai/key", response_model=AIStatus, dependencies=[auth_dep])
+    async def post_ai_key(req: GeminiKeyRequest) -> AIStatus:
+        try:
+            return await asyncio.to_thread(runtime.set_ai_key, req.api_key, label=req.label)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.post("/api/v1/ai/keys/{key_id}/activate", response_model=AIStatus, dependencies=[auth_dep])
+    async def post_activate_ai_key(key_id: str) -> AIStatus:
+        try:
+            return await asyncio.to_thread(runtime.activate_ai_key, key_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/ai/keys/{key_id}", response_model=AIStatus, dependencies=[auth_dep])
+    async def delete_single_ai_key(key_id: str) -> AIStatus:
+        try:
+            return await asyncio.to_thread(runtime.remove_ai_key, key_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/ai/key", response_model=AIStatus, dependencies=[auth_dep])
+    async def delete_ai_key() -> AIStatus:
+        return await asyncio.to_thread(runtime.delete_ai_key)
+
+    @app.post("/api/v1/ai/test", response_model=ActionResultResponse, dependencies=[auth_dep])
+    async def post_ai_test() -> ActionResultResponse:
+        return await asyncio.to_thread(runtime.test_ai_connection)
+
+    @app.get("/api/v1/ai/models", response_model=list[AIModelInfo], dependencies=[auth_dep])
+    async def get_ai_models() -> list[AIModelInfo]:
+        try:
+            return await asyncio.to_thread(runtime.list_ai_models)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except AIProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(exc),
+            ) from exc
+
+    @app.get(
+        "/api/v1/ai/confirmations",
+        response_model=list[PendingConfirmation],
+        dependencies=[auth_dep],
+    )
+    async def get_ai_confirmations() -> list[PendingConfirmation]:
+        return runtime.list_ai_confirmations()
+
+    @app.post(
+        "/api/v1/ai/confirmations/{confirmation_id}/approve",
+        response_model=CommandResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_approve_ai_confirmation(confirmation_id: str) -> CommandResponse:
+        return await asyncio.to_thread(runtime.approve_ai_confirmation, confirmation_id)
+
+    @app.post(
+        "/api/v1/ai/confirmations/{confirmation_id}/reject",
+        response_model=CommandResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_reject_ai_confirmation(confirmation_id: str) -> CommandResponse:
+        return await asyncio.to_thread(runtime.reject_ai_confirmation, confirmation_id)
 
     @app.websocket("/api/v1/events")
     async def ws_events(websocket: WebSocket) -> None:

@@ -14,9 +14,12 @@ from typing import Any, Protocol
 import numpy as np
 
 from infinity import APP_NAME, __version__
+from infinity.ai.gemini_client import GeminiProvider
+from infinity.ai.schemas import AIModelInfo, AIStatus, PendingConfirmation
 from infinity.api.schemas import (
     ActionResultResponse,
     ActivityItem,
+    AISettingsView,
     AppInfo,
     AppUpsertRequest,
     AudioDeviceInfo,
@@ -74,7 +77,12 @@ from infinity.core.events import (
     EventBus,
 )
 from infinity.database.data_transfer import export_local_data, purge_local_tasks
-from infinity.database.task_repository import TaskCategory, TaskPriority, TaskStatus
+from infinity.database.task_repository import (
+    TaskCategory,
+    TaskPriority,
+    TaskRecurrence,
+    TaskStatus,
+)
 from infinity.sync.credentials import SecretStore
 from infinity.sync.supabase_client import validate_supabase_url
 from infinity.sync.sync_service import ClientFactory
@@ -236,6 +244,8 @@ class BackendRuntime:
         profile_discoverer: Callable[[], list[BrowserProfile]] | None = None,
         secret_store: SecretStore | None = None,
         sync_client_factory: ClientFactory | None = None,
+        ai_secret_store: SecretStore | None = None,
+        gemini_provider: GeminiProvider | None = None,
         on_shutdown_requested: Callable[[], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -251,6 +261,8 @@ class BackendRuntime:
             profile_discoverer=resolved_profile_discoverer,
             secret_store=secret_store,
             sync_client_factory=sync_client_factory,
+            ai_secret_store=ai_secret_store,
+            gemini_provider=gemini_provider,
         )
         self._assistant = components.assistant
         self._events = components.events
@@ -264,6 +276,9 @@ class BackendRuntime:
         self._file_controller = components.file_controller
         self._workflow_store = components.workflow_store
         self._workflow_engine = components.workflow_engine
+        self._ai_key_store = components.ai_key_store
+        self._ai_permissions = components.ai_permissions
+        self._agent = components.agent
         self._voice_factory = voice_factory or _default_voice_factory
         self._mic_test_runner = mic_test_runner or _default_mic_test_runner
         self._device_lister = device_lister or list_input_devices
@@ -283,6 +298,8 @@ class BackendRuntime:
         self._voice_generation = 0
         self._activity: deque[ActivityItem] = deque(maxlen=100)
         self._last_voice_transcript: str | None = None
+        self._rollover_stop = threading.Event()
+        self._rollover_thread: threading.Thread | None = None
 
         self._events.subscribe(VOICE_STATE_CHANGED, self._on_voice_state_event)
 
@@ -297,10 +314,31 @@ class BackendRuntime:
 
     def start_background_tasks(self) -> None:
         """Start optional background services configured for desktop launch."""
+        self._task_service.rollover_daily_tasks()
+        self._start_daily_rollover_loop()
         self._sync_service.start_scheduler()
         if self.settings.desktop.auto_start_voice:
             logger.info("Auto-starting voice pipeline per desktop settings.")
             self.start_voice()
+
+    def _start_daily_rollover_loop(self) -> None:
+        with self._lock:
+            if self._rollover_thread is not None and self._rollover_thread.is_alive():
+                return
+            self._rollover_stop.clear()
+            self._rollover_thread = threading.Thread(
+                target=self._daily_rollover_loop,
+                name="infinity-daily-rollover",
+                daemon=True,
+            )
+            self._rollover_thread.start()
+
+    def _daily_rollover_loop(self) -> None:  # pragma: no cover
+        while not self._rollover_stop.wait(60.0):
+            try:
+                self._task_service.rollover_daily_tasks()
+            except Exception:
+                logger.warning("Daily task rollover check failed.", exc_info=True)
 
     def _on_voice_state_event(self, _event: str, payload: dict[str, Any]) -> None:
         raw_state = payload.get("state")
@@ -464,6 +502,7 @@ class BackendRuntime:
             "voice": self.voice_state().model_dump(),
             "tasks_summary": self._task_service.summary().model_dump(),
             "sync_status": self._sync_service.status().model_dump(),
+            "ai_status": self.ai_status().model_dump(),
             "recent_activity": [item.model_dump() for item in list(self._activity)[:20]],
         }
 
@@ -921,6 +960,15 @@ class BackendRuntime:
                 supabase_anon_key=settings.sync.supabase_anon_key,
                 auto_sync_interval_s=settings.sync.auto_sync_interval_s,
             ),
+            ai=AISettingsView(
+                enabled=settings.ai.enabled,
+                model=settings.ai.model,
+                confirmation_mode=settings.ai.confirmation_mode,
+                max_plan_steps=settings.ai.max_plan_steps,
+                timeout_s=settings.ai.timeout_s,
+                temperature=settings.ai.temperature,
+                privacy_notice_acknowledged=settings.ai.privacy_notice_acknowledged,
+            ),
             restart_required_for_voice=restart_required_for_voice,
         )
 
@@ -945,6 +993,7 @@ class BackendRuntime:
             voice_active = self._voice_status not in {"standby", "stopped", "error"}
 
         self._sync_service.update_settings(updated_settings)
+        self._agent.update_settings(updated_settings.ai)
         response = self.settings_view(restart_required_for_voice=voice_changed and voice_active)
         self._events.publish(SETTINGS_UPDATED, response.model_dump())
         return response
@@ -955,6 +1004,7 @@ class BackendRuntime:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         category: TaskCategory | None = None,
+        recurrence: TaskRecurrence | None = None,
         search: str | None = None,
     ) -> TasksResponse:
         return TasksResponse(
@@ -962,6 +1012,7 @@ class BackendRuntime:
                 status=status,
                 priority=priority,
                 category=category,
+                recurrence=recurrence,
                 search=search,
             ),
             summary=self._task_service.summary(),
@@ -974,6 +1025,7 @@ class BackendRuntime:
             status=req.status,
             priority=req.priority,
             category=req.category,
+            recurrence=req.recurrence,
             due_at=req.due_at,
             estimated_minutes=req.estimated_minutes,
         )
@@ -986,6 +1038,7 @@ class BackendRuntime:
             status=req.status,
             priority=req.priority,
             category=req.category,
+            recurrence=req.recurrence,
             due_at=req.due_at,
             clear_due_at=req.clear_due_at,
             estimated_minutes=req.estimated_minutes,
@@ -1036,8 +1089,83 @@ class BackendRuntime:
             summary=self._task_service.summary(),
         )
 
+    def ai_status(self) -> AIStatus:
+        return self._agent.status()
+
+    def set_ai_key(self, api_key: str, *, label: str = "") -> AIStatus:
+        self._ai_key_store.add_key(api_key, label=label)
+        self._agent.clear_error()
+        return self._agent.status()
+
+    def activate_ai_key(self, key_id: str) -> AIStatus:
+        self._ai_key_store.set_active_key(key_id)
+        self._agent.clear_error()
+        return self._agent.status()
+
+    def remove_ai_key(self, key_id: str) -> AIStatus:
+        removed = self._ai_key_store.remove_key(key_id)
+        if not removed:
+            raise LookupError(f"API key '{key_id}' was not found.")
+        self._agent.clear_error()
+        return self._agent.status()
+
+    def delete_ai_key(self) -> AIStatus:
+        self._ai_key_store.delete_api_key()
+        self._agent.clear_error()
+        return self._agent.status()
+
+    def test_ai_connection(self) -> ActionResultResponse:
+        ok, msg = self._agent.test_connection()
+        return ActionResultResponse(
+            success=ok,
+            message=msg,
+            data={"ai": self.ai_status().model_dump()},
+        )
+
+    def list_ai_models(self) -> list[AIModelInfo]:
+        return self._agent.list_models()
+
+    def list_ai_confirmations(self) -> list[PendingConfirmation]:
+        return self._ai_permissions.list_pending()
+
+    def approve_ai_confirmation(self, confirmation_id: str) -> CommandResponse:
+        return self._resolve_ai_confirmation(confirmation_id, approved=True)
+
+    def reject_ai_confirmation(self, confirmation_id: str) -> CommandResponse:
+        return self._resolve_ai_confirmation(confirmation_id, approved=False)
+
+    def _resolve_ai_confirmation(self, confirmation_id: str, *, approved: bool) -> CommandResponse:
+        result = self._agent.resolve_confirmation(confirmation_id, approved=approved)
+        intent_name = result.intent or "ai_confirmation"
+        item = ActivityItem(
+            id=uuid.uuid4().hex[:12],
+            timestamp=datetime.now(UTC).isoformat(),
+            source="system",
+            input_text="Approved AI action" if approved else "Cancelled AI action",
+            response_text=result.message,
+            intent=intent_name,
+            success=result.success,
+        )
+        with self._lock:
+            self._activity.appendleft(item)
+        self._events.publish(
+            VOICE_RESPONSE,
+            {"message": result.message, "activity": item.model_dump()},
+        )
+        return CommandResponse(
+            success=result.success,
+            message=result.message,
+            intent=intent_name,
+            control=result.control,
+            data=result.data,
+        )
+
     def shutdown(self) -> None:
         """Cleanly stop active voice threads, sync scheduler, and SQLite engine."""
+        self._rollover_stop.set()
+        if self._rollover_thread is not None and self._rollover_thread.is_alive():
+            self._rollover_thread.join(timeout=2.0)
+        self._rollover_thread = None
         self._sync_service.stop_scheduler()
         self.stop_voice()
         self._db.dispose()

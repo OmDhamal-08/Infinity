@@ -171,3 +171,27 @@ def test_tasks_sync_and_data_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
         missing_del = client.delete(f"/api/v1/tasks/{task_id}", headers=AUTH)
         assert missing_del.status_code == 404
+
+        # Create, filter, and toggle daily recurring task via API.
+        daily_resp = client.post(
+            "/api/v1/tasks",
+            headers=AUTH,
+            json={"title": "Daily standup prep", "recurrence": "daily"},
+        )
+        assert daily_resp.status_code == 201
+        daily_data = daily_resp.json()
+        assert daily_data["recurrence"] == "daily"
+        assert daily_data["recurrence_date"] is not None
+
+        daily_list = client.get("/api/v1/tasks?recurrence=daily", headers=AUTH)
+        assert daily_list.status_code == 200
+        assert [t["id"] for t in daily_list.json()["tasks"]] == [daily_data["id"]]
+
+        cleared = client.patch(
+            f"/api/v1/tasks/{daily_data['id']}",
+            headers=AUTH,
+            json={"recurrence": "none"},
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["recurrence"] == "none"
+        assert cleared.json()["recurrence_date"] is None

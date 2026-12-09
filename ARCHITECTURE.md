@@ -1,6 +1,6 @@
 # Infinity — Technical Architecture and Engineering Decisions
 
-> Last updated: 2026-12-08 (Phase 4 — Task Management & Local-First Sync, `CHANGE-008`)
+> Last updated: 2026-12-09 (Phase 5 — Gemini & Agentic Intelligence, `CHANGE-009`)
 
 ---
 
@@ -243,12 +243,29 @@ All components below are **Implemented and Tested** across `backend/infinity/aut
 All components below are **Implemented and Tested** across `backend/infinity/database/`, `backend/infinity/productivity/`, `backend/infinity/sync/`, `backend/alembic/`, `supabase/migrations/`, `backend/infinity/api/`, and `desktop/src/pages/TasksPage.tsx` (version `0.5.0`).
 
 ### 8.1 SQLite Persistence & Migrations (`backend/infinity/database/`, `backend/alembic/`)
-- **`models.py` & `0001_initial_tasks_and_sync.py`:** Defines `tasks` (UUID primary key, `status`, `priority`, `category`, `due_at`, `estimated_minutes`, `completed_at`, `deleted_at` soft-delete tombstone, monotonic `sync_version`), `sync_outbox` (coalesced mutation queue with retry attempts, `last_error`, `next_retry_at`), and `sync_state` (`user_id`, `user_email`, `last_pulled_at`, `last_sync_at`).
+- **`models.py`, `0001_initial_tasks_and_sync.py` & `0002_daily_tasks.py`:** Defines `tasks` (UUID primary key, `status`, `priority`, `category`, `recurrence`, `recurrence_date` local `YYYY-MM-DD`, `due_at`, `estimated_minutes`, `completed_at`, `deleted_at` soft-delete tombstone, monotonic `sync_version`), `sync_outbox` (coalesced mutation queue with retry attempts, `last_error`, `next_retry_at`), and `sync_state` (`user_id`, `user_email`, `last_pulled_at`, `last_sync_at`).
 - **`engine.py` (`DatabaseManager`) & `migrations.py` (`run_migrations`):** Opens `%LOCALAPPDATA%\Infinity\infinity.db` with `WAL` journaling, `foreign_keys=ON`, and `busy_timeout=5000`; executes Alembic `upgrade head` programmatically on startup from either source tree or PyInstaller `sys._MEIPASS`.
-- **`task_repository.py` (`TaskRepository`):** Encapsulates CRUD queries, pending outbox enqueueing/coalescing within the same DB transaction, first-login unsynced backfill, last-write-wins remote row convergence (preserving soft-delete tombstones), and `purge_all()`.
+- **`task_repository.py` (`TaskRepository`):** Encapsulates CRUD queries, idempotent `rollover_daily_tasks()` (resetting `daily` tasks whose `recurrence_date < local_today` back to `todo` while shifting any `due_at` time-of-day to today), pending outbox enqueueing/coalescing within the same DB transaction, first-login unsynced backfill, last-write-wins remote row convergence (preserving soft-delete tombstones), and `purge_all()`.
 - **`data_transfer.py`:** Builds `LocalDataExport` JSON bundles (scrubbing any credential keys from TOML configs) and exposes confirmed `purge_local_tasks()`.
 
 ### 8.2 Domain Service, Tool Registry & Offline Sync (`backend/infinity/productivity/`, `backend/infinity/sync/`)
-- **`task_service.py` (`TaskService`):** Validates task inputs, calculates `TaskSummary` metrics (pending, completed, overdue, completion %, breakdown by priority), and publishes `tasks.updated` over `EventBus`.
-- **`credentials.py`, `supabase_client.py`, `sync_service.py`:** Lightweight `httpx` GoTrue Auth + PostgREST client (`SupabaseClient`), Windows Credential Manager token storage (`KeyringSecretStore`) plus `MemorySecretStore` for tests, optional background auto-sync scheduler with exponential retry backoff (`30s`–`900s`), and Supabase Postgres RLS schema (`supabase/migrations/001_initial_rls.sql`).
+- **`task_service.py` (`TaskService`) & `runtime.py`:** Validates task inputs, tracks last local rollover date in memory to trigger idempotent daily task resets on startup, read calls, remote sync pulls, and a 60-second background rollover check (`infinity-daily-rollover`), calculates `TaskSummary` metrics (pending, completed, overdue, completion %, breakdown by priority), and publishes `tasks.updated` over `EventBus`.
+- **`credentials.py`, `supabase_client.py`, `sync_service.py`:** Lightweight `httpx` GoTrue Auth + PostgREST client (`SupabaseClient`), Windows Credential Manager token storage (`KeyringSecretStore`) plus `MemorySecretStore` for tests, optional background auto-sync scheduler with exponential retry backoff (`30s`–`900s`), and Supabase Postgres RLS schemas (`supabase/migrations/001_initial_rls.sql`, `002_daily_tasks.sql`).
 - **`task_tools.py` & Router:** Allowlisted `create_task`, `list_tasks`, `complete_task`, and `delete_task` tools callable via voice/text commands and Phase 5 Gemini tool-calling, plus REST/WebSocket routes (`/api/v1/tasks*`, `/api/v1/sync/*`, `/api/v1/data/*`) and the desktop **Tasks** screen, Home Tasks Overview card, and **Sync & Data** settings tab.
+
+---
+
+## 9. Implemented: Phase 5 — Gemini AI & Agentic Intelligence (`CHANGE-009`, `ADR-0006`)
+
+All components below are **Implemented and Tested** across `backend/infinity/ai/`, `backend/infinity/core/`, `backend/infinity/api/`, and `desktop/src/` (version `0.6.0`).
+
+### 9.1 AI Core, Context, Credentials & Permissions (`backend/infinity/ai/`)
+- **`credentials.py` (`GeminiKeyStore`):** Stores a labeled pool of Gemini API keys exclusively in Windows Credential Manager via `KeyringSecretStore(service_name="Infinity.Gemini")` (transparently migrating legacy single-key entries and supporting `INFINITY_GEMINI_API_KEY` / `GEMINI_API_KEY` env overrides), exposing only masked previews (`AIKeyView`) and per-key cooldown state while keeping raw keys out of `config.toml`, SQLite, logs, and `LocalDataExport`.
+- **`context_builder.py` (`ContextBuilder`):** Builds compact `system_instruction` text containing local date/time, registered app names, saved workflows, bookmarks, Gmail shortcuts, detected browser profiles, and up to 20 active task summaries—never raw activity histories or secrets.
+- **`gemini_client.py` (`GoogleGenAIClient`):** Thin `GeminiProvider` adapter over `google-genai` (`gemini-3.6-flash` default, plus `list_models()` filtered strictly to `generateContent`-capable text/tool Gemini models), dynamically converting `ToolRegistry.tools()` Pydantic schemas into `types.FunctionDeclaration` definitions and normalizing SDK/transport errors into `AIProviderError` with retryability classification (`429`/`401`/`403` vs non-failover errors).
+- **`permissions.py` (`PermissionManager`):** Validates tool membership and Pydantic arguments before approval, enforces `"destructive"` (pauses on `delete_task`, `create_folder`, and `requires_confirmation=True`) vs. `"all"` confirmation policies, and manages a TTL-bounded (`180 s`) thread-safe `PendingConfirmation` queue.
+- **`orchestrator.py` (`AgentOrchestrator`):** Executes a bounded multi-turn Planner → PermissionManager → Executor → Verifier loop over `ToolRegistry` with sticky active-key pinning and automatic `429`/auth failover (zero retry overhead on subsequent requests and no retry amplification on timeouts), emits `ai.confirmation_required`, `ai.confirmation_resolved`, and `ai.plan_completed` events, supports resumption after approval (`resolve_confirmation`), and handles voice/text `"confirm"` / `"cancel"` phrases.
+
+### 9.2 Hybrid Routing, Local API & Desktop UI
+- **`Assistant.handle_text()` (`assistant.py`):** Resolves any active single pending confirmation first, runs deterministic `CommandRouter` offline, and falls back to `AgentOrchestrator` only on `unknown` intents or unresolved compound/natural-language `open_*` queries when AI is enabled and configured.
+- **API & UI:** Exposes `/api/v1/ai/{status,key,keys/{id}/activate,keys/{id},test,models,confirmations,confirmations/{id}/approve,confirmations/{id}/reject}` plus WebSocket snapshot `ai_status`, the **Settings → AI Assistant** tab (privacy/free-tier acknowledgment, live compatible model discovery + custom model ID input, policy selectors, Credential Manager multi-key pool controls), and `PendingConfirmationsBanner` on Home and Voice screens.

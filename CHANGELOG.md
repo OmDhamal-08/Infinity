@@ -299,3 +299,134 @@ All notable project changes are recorded here in chronological order with a uniq
   - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
   - Packaged sidecar smoke test (`infinity-backend.exe`): Passed (`INFINITY_READY` handshake, `0.5.0` health check, SQLite Alembic migration, `POST /api/v1/tasks` 201, `GET /api/v1/tasks` 200, graceful shutdown)
 - **Current Status:** Completed on `feature/phase4-task-management`
+
+---
+
+## CHANGE-009 — Phase 5: Gemini AI & Agentic Intelligence
+
+- **Date:** 2026-12-09
+- **Feature / Modification:** Implemented Phase 5 optional Google Gemini intelligence (`google-genai` SDK) layered behind local-first deterministic command routing, with minimal grounded `ContextBuilder`, `PermissionManager` confirmation gates (`destructive` and `all` modes), `AgentOrchestrator` multi-turn planner/executor/verifier loop, `GeminiKeyStore` (`keyring` Windows Credential Manager storage), REST/WebSocket `/api/v1/ai/*` endpoints, **Settings → AI Assistant** privacy/key configuration UI, and `PendingConfirmationsBanner` approval cards on Home and Voice screens.
+- **Reason for Change:** Deliver Phase 5 of the implementation roadmap so natural-language and multi-step commands compose safely over `ToolRegistry` while keeping everyday commands offline and gating destructive actions behind explicit user approval.
+- **Files Created:**
+  - `backend/infinity/ai/__init__.py`, `schemas.py`, `credentials.py`, `context_builder.py`, `gemini_client.py`, `permissions.py`, `orchestrator.py`
+  - `backend/tests/unit/test_ai_permissions_and_context.py`, `test_ai_orchestrator.py`, `test_ai_api.py`, `test_gemini_client.py`
+  - `desktop/src/components/ui/PendingConfirmationsBanner.tsx`
+  - `desktop/src/__tests__/AISettingsAndConfirmation.test.tsx`
+  - `docs/decisions/ADR-0006-gemini-tool-calling-and-permissions.md`
+- **Files Modified:**
+  - `backend/pyproject.toml`, `backend/infinity/__init__.py` (bumped to `0.6.0`; added `google-genai>=1.0,<2`)
+  - `backend/infinity_sidecar.spec` (bundled `google.genai` in PyInstaller sidecar)
+  - `backend/infinity/config/settings.py` (added `AISettings` with `enabled = False`, `model = "gemini-2.5-flash"`, `confirmation_mode = "destructive"`, `privacy_notice_acknowledged = False`)
+  - `backend/infinity/core/tool_registry.py` (`ToolRegistry.tools()`), `events.py` (`AI_CONFIRMATION_REQUIRED`, `AI_CONFIRMATION_RESOLVED`, `AI_PLAN_COMPLETED`)
+  - `backend/infinity/core/assistant.py`, `bootstrap.py` (wired `AgentOrchestrator`, text `"confirm"`/`"cancel"` resolution, and local-first fallback routing)
+  - `backend/infinity/database/data_transfer.py` (scrub manual `ai.api_key` from exports), `backend/infinity/sync/credentials.py` (hardened `KeyringSecretStore` reads/deletes against Win32 credential access errors)
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py` (added `/api/v1/ai/{status,key,test,confirmations,confirmations/{id}/approve,confirmations/{id}/reject}` and `ai_status` WS snapshot)
+  - `backend/tests/conftest.py`
+  - `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`, `desktop/src-tauri/tauri.conf.json` (bumped to `0.6.0`)
+  - `desktop/src/types/api.ts`, `lib/api.ts`, `stores/appStore.ts`, `pages/SettingsPage.tsx`, `pages/HomePage.tsx`, `pages/VoicePage.tsx`, `__tests__/App.test.tsx`
+  - `README.md`, `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `docs/implementation-roadmap.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Isolated `google-genai` inside `GoogleGenAIClient` behind `GeminiProvider`, dynamically converting `ToolRegistry.tools()` Pydantic schemas into Gemini `FunctionDeclaration` definitions.
+  - Added `ContextBuilder` to ground Gemini with current local date/time, registered apps/workflows/bookmarks/profiles, and up to 20 active task summaries without sharing raw activity histories or credentials.
+  - Added `PermissionManager` enforcing allowlist + Pydantic validation and pausing AI-proposed `delete_task`, `create_folder`, and `requires_confirmation=True` tools (or all tools in `"all"` mode) behind a 180 s `PendingConfirmation` queue resolvable via UI **Approve / Cancel** buttons or voice/text `"confirm"` / `"cancel"`.
+  - Stored Gemini API keys strictly in Windows Credential Manager (`Infinity.Gemini`) and added privacy/free-tier disclosure acknowledgment in **Settings → AI Assistant**.
+- **Tests Performed:**
+  - Full quality suite: `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+  - Packaged PyInstaller sidecar build (`.\scripts\build_sidecar.ps1`) and standalone smoke test on `desktop/src-tauri/resources/backend/infinity-backend.exe` (`INFINITY_READY`, `/api/v1/health`, `/api/v1/ai/status`, `/api/v1/shutdown`)
+- **Test Results:**
+  - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (111 files formatted)
+  - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
+  - `pytest` (backend unit + integration): **176 passed** (**90% coverage** across `infinity`, including `test_ai_permissions_and_context.py`, `test_ai_orchestrator.py`, `test_ai_api.py`, `test_gemini_client.py`, `test_sidecar_e2e.py`, and real-model CUDA `test_voice_roundtrip.py`)
+  - Frontend: `tsc --noEmit` Passed (0 errors); `vitest run` **8 passed** (4 test files); `vite build` Passed (`10.75 s`)
+  - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
+  - Packaged sidecar smoke test (`infinity-backend.exe`): Passed (`INFINITY_READY`, `0.6.0` health check, `/api/v1/ai/status` 200, graceful shutdown exit `0`)
+- **Current Status:** Completed on `feature/phase5-gemini-agent`
+
+---
+
+## CHANGE-010 — Live Gemini Model Discovery & Updated Model Defaults
+
+- **Date:** 2026-12-09
+- **Feature / Modification:** Updated the default Gemini model from deprecated `gemini-2.5-flash` to `gemini-3.6-flash`, added live Gemini model discovery (`GET /api/v1/ai/models` via `client.models.list()`), surfaced available account models and custom model ID entry in **Settings → AI Assistant**, and improved 404 model diagnostics with available model suggestions.
+- **Reason for Change:** Google retired `gemini-2.5-flash`, causing `404` model-not-found errors when testing with live Gemini API keys; live model discovery prevents stale hardcoded model lists.
+- **Files Created:** None
+- **Files Modified:**
+  - `backend/infinity/config/settings.py`, `backend/infinity/ai/__init__.py`, `schemas.py`, `gemini_client.py`, `orchestrator.py`
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py`
+  - `backend/tests/unit/test_gemini_client.py`, `test_ai_orchestrator.py`, `test_ai_api.py`
+  - `desktop/src/types/api.ts`, `lib/api.ts`, `stores/appStore.ts`, `pages/SettingsPage.tsx`, `__tests__/App.test.tsx`, `__tests__/AISettingsAndConfirmation.test.tsx`
+  - `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Added `GeminiProvider.list_models()` / `GoogleGenAIClient.list_models()` filtering `generateContent`-capable Gemini models and stripping `models/` prefixes.
+  - Enhanced `AgentOrchestrator.test_connection()` so 404 model errors automatically query `list_models()` and suggest available model IDs, and added **Refresh models**, a one-click mismatch switcher, and a custom model ID input in `SettingsPage.tsx`.
+- **Tests Performed:**
+  - `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+- **Test Results:**
+  - `ruff check`, `ruff format --check` (111 files), `pyright` (0 errors): Passed
+  - `pytest`: **176 passed** (90% coverage across `infinity`)
+  - Frontend: `tsc --noEmit` Passed; `vitest run` **9 passed** (4 test files); `vite build` Passed (`4.13 s`)
+  - Rust: `cargo test` **2 passed**; `cargo clippy` Passed (0 warnings)
+- **Current Status:** Completed on `feature/phase5-gemini-agent`
+
+---
+
+## CHANGE-011 — Daily Recurring Tasks & Automatic Local-Midnight Rollover
+
+- **Date:** 2026-12-09
+- **Feature / Modification:** Added daily recurring task support (`recurrence = "none" | "daily"` and local `recurrence_date`) across SQLite/Alembic, Supabase migration SQL, domain rollover logic, 60-second background midnight check, voice/Gemini tools, and Desktop UI (`TasksPage` and `HomePage`).
+- **Reason for Change:** Allow users to mark everyday tasks once as `Daily` so they automatically reset back to `To Do` each new local day without manually re-creating them.
+- **Files Created:**
+  - `backend/alembic/versions/0002_daily_tasks.py`
+  - `supabase/migrations/002_daily_tasks.sql`
+- **Files Modified:**
+  - `backend/infinity/database/models.py`, `task_repository.py`
+  - `backend/infinity/productivity/task_service.py`
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py`
+  - `backend/infinity/core/command_router.py`, `assistant.py`, `tools/task_tools.py`
+  - `backend/infinity/ai/context_builder.py`
+  - `backend/tests/unit/test_database_and_tasks.py`, `test_command_router.py`, `test_tasks_api.py`
+  - `desktop/src/types/api.ts`, `pages/TasksPage.tsx`, `pages/HomePage.tsx`, `__tests__/TasksPage.test.tsx`
+  - `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Added `recurrence` (`none` / `daily`) and local ISO `recurrence_date` (`YYYY-MM-DD`) to `TaskModel`, `TaskRecord`, sync payloads, and `0002_daily_tasks.py` / `002_daily_tasks.sql`.
+  - Implemented idempotent `TaskRepository.rollover_daily_tasks()` and `TaskService.rollover_daily_tasks()` to reset `daily` tasks from earlier local dates back to `todo`, clear `completed_at`, preserve local `due_at` time-of-day on the new date, and emit `tasks.updated` over `EventBus`.
+  - Added startup + 60-second background rollover check (`infinity-daily-rollover`) in `BackendRuntime`, `recurrence` filtering on `GET /api/v1/tasks`, offline voice patterns (`"add daily task ..."`, `"remind me daily to ..."`), Gemini `CreateTaskParams` / `ContextBuilder` support, and `Repeat: Once / Daily` controls, `Daily` badge, and schedule filter in `TasksPage.tsx` and `HomePage.tsx`.
+- **Tests Performed:**
+  - Backend: `ruff check .`, `ruff format --check .`, `pyright`, `pytest -m "not hardware and not integration" --cov=infinity --cov-report=term-missing`
+  - Frontend: `npm run typecheck`, `npm test`, `npm run build`
+- **Test Results:**
+  - `ruff check`, `ruff format --check` (112 files), `pyright` (0 errors): Passed
+  - `pytest` (unit suite): **179 passed** (3 integration tests deselected; 90% coverage across `infinity`)
+  - Frontend: `tsc --noEmit` Passed; `vitest run` **9 passed** (4 test files); `vite build` Passed (`4.82 s`)
+- **Current Status:** Completed on `feature/phase5-gemini-agent`
+
+---
+
+## CHANGE-012 — Multi-Key Gemini Pool with Sticky Failover & Compatible Model Filtering
+
+- **Date:** 2026-12-10
+- **Feature / Modification:** Replaced single-slot Gemini key storage with a labeled multi-key pool (`GeminiKeyStore`) featuring sticky active-key pinning and automatic `429`/auth failover in `AgentOrchestrator`, added **Gemini API Key Pool** management UI (`Add & Use Key`, `Use`, `Remove`, `Clear All`, masked key previews, and cooldown badges), cleared stale `_last_error` on key updates, and tightened `list_models()` filtering to compatible `generateContent` text/tool Gemini models (excluding `omni`, `audio`, `live`, `image`, `tts`, `robotics`, `computer-use`, `deep-research`, `embedding`, `imagen`, `veo`, `aqa`, `learnlm`, `nano`).
+- **Reason for Change:** Support backup Gemini API keys across separate projects without extra request latency on normal calls, and remove irrelevant modality models (`omni`, audio, image, etc.) from the Settings model list.
+- **Files Created:** None
+- **Files Modified:**
+  - `backend/infinity/ai/__init__.py`, `schemas.py`, `credentials.py`, `gemini_client.py`, `orchestrator.py`
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py`
+  - `backend/tests/unit/test_ai_permissions_and_context.py`, `test_gemini_client.py`, `test_ai_orchestrator.py`, `test_ai_api.py`
+  - `desktop/src/types/api.ts`, `lib/api.ts`, `stores/appStore.ts`, `pages/SettingsPage.tsx`, `__tests__/AISettingsAndConfirmation.test.tsx`
+  - `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - `GeminiKeyStore` stores a JSON pool in Windows Credential Manager (`gemini_api_key_pool`) with automatic migration from legacy `gemini_api_key` and non-recoverable `AIKeyView` masks (`AIza...xxxx`).
+  - `AgentOrchestrator._call_with_failover()` pins the active key so subsequent requests incur zero extra hops; on `429` (`60 s` cooldown) or `401`/`403` (`300 s` cooldown), it shifts `active_id` to the next available key and retries once per backup key without retrying on timeouts.
+  - `filter_compatible_models()` excludes specialized non-assistant modalities (`omni`, `audio`, `live`, `image`, `tts`, `robotics`, `computer-use`, `deep-research`, `embedding`, `imagen`, `veo`, `aqa`, `learnlm`, `nano`) and requires `generateContent`.
+- **Tests Performed:**
+  - `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+- **Test Results:**
+  - `ruff check`, `ruff format --check` (112 files), `pyright` (0 errors): Passed
+  - `pytest`: **183 passed** (90% coverage across `infinity`)
+  - Frontend: `tsc --noEmit` Passed; `vitest run` **9 passed** (4 test files); `vite build` Passed (`4.15 s`)
+  - Rust: `cargo test` **2 passed**; `cargo clippy` Passed (0 warnings)
+- **Current Status:** Completed on `feature/phase5-gemini-agent`

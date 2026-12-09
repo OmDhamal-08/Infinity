@@ -25,6 +25,9 @@ WORKFLOW_STEP_COMPLETED = "workflow.step_completed"
 WORKFLOW_COMPLETED = "workflow.completed"
 TASKS_UPDATED = "tasks.updated"
 SYNC_STATUS_CHANGED = "sync.status_changed"
+AI_CONFIRMATION_REQUIRED = "ai.confirmation_required"
+AI_CONFIRMATION_RESOLVED = "ai.confirmation_resolved"
+AI_PLAN_COMPLETED = "ai.plan_completed"
 
 
 class EventBus:
