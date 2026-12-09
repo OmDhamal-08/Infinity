@@ -19,11 +19,23 @@ hiddenimports = [
     "win32com.client",
     "pythoncom",
     "pywintypes",
+    "sqlalchemy.dialects.sqlite",
+    "keyring.backends.Windows",
 ]
 
 datas += collect_data_files("infinity")
+datas += [("alembic.ini", "."), ("alembic", "alembic")]
 
-for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "openwakeword", "piper", "sounddevice"):
+for pkg in (
+    "faster_whisper",
+    "ctranslate2",
+    "onnxruntime",
+    "openwakeword",
+    "piper",
+    "sounddevice",
+    "alembic",
+    "keyring",
+):
     try:
         pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
         datas += pkg_datas

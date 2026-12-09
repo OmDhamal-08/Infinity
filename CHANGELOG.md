@@ -254,3 +254,48 @@ All notable project changes are recorded here in chronological order with a uniq
 - **Test Results:**
   - Passed (rule formatting, numbering, and changelog sync verified).
 - **Current Status:** Completed
+
+---
+
+## CHANGE-008 — Phase 4: Task Management & Local-First Sync
+
+- **Date:** 2026-12-08
+- **Feature / Modification:** Implemented Phase 4 offline-first task management and optional Supabase cloud sync: SQLite + SQLAlchemy 2 + Alembic schema/migration runner (`infinity.db`, WAL mode), `TaskRepository` + `TaskService` (CRUD, priorities, categories, deadlines, time estimates, soft-delete tombstones, completion % and overdue analytics, live `tasks.updated` events), allowlisted `task_tools` + voice/text `CommandRouter` support, transactional outbox `SyncService` with `httpx` Supabase GoTrue/PostgREST client and `keyring` Windows Credential Manager token storage (`supabase/migrations/001_initial_rls.sql`), local JSON data export and confirmed task purge, REST/WebSocket API endpoints, and the desktop **Tasks** view, Home Tasks Overview card, and **Sync & Data** settings tab.
+- **Reason for Change:** Deliver Phase 4 of the implementation roadmap so tasks work reliably offline in local SQLite while optionally syncing across devices via Supabase Auth + RLS with zero credential leakage.
+- **Files Created:**
+  - `backend/alembic.ini`, `backend/alembic/env.py`, `backend/alembic/script.py.mako`, `backend/alembic/versions/0001_initial_tasks_and_sync.py`
+  - `backend/infinity/database/__init__.py`, `models.py`, `migrations.py`, `engine.py`, `task_repository.py`, `data_transfer.py`
+  - `backend/infinity/productivity/__init__.py`, `task_service.py`
+  - `backend/infinity/sync/__init__.py`, `credentials.py`, `supabase_client.py`, `sync_service.py`
+  - `backend/infinity/core/tools/task_tools.py`
+  - `supabase/migrations/001_initial_rls.sql`
+  - `backend/tests/unit/test_database_and_tasks.py`, `test_sync_service.py`, `test_tasks_api.py`
+  - `desktop/src/pages/TasksPage.tsx`
+  - `desktop/src/__tests__/TasksPage.test.tsx`
+  - `docs/decisions/ADR-0005-sqlite-and-outbox-sync.md`
+- **Files Modified:**
+  - `backend/pyproject.toml`, `backend/infinity/__init__.py` (bumped to `0.5.0`; added runtime `httpx`, `sqlalchemy`, `alembic`, `keyring`)
+  - `backend/infinity_sidecar.spec` (bundled `alembic.ini`, `alembic/`, `sqlalchemy.dialects.sqlite`, `keyring.backends.Windows`)
+  - `backend/infinity/config/settings.py` (added `db_file`, `resolved_db_file`, `SyncSettings`)
+  - `backend/infinity/core/events.py` (added `TASKS_UPDATED`, `SYNC_STATUS_CHANGED`)
+  - `backend/infinity/core/command_router.py`, `assistant.py`, `bootstrap.py`
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py` (added task CRUD/complete/reopen, sync status/login/logout/now, data export/purge endpoints, and WebSocket `tasks_summary`/`sync_status` snapshot)
+  - `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json` (bumped to `0.5.0`)
+  - `desktop/src/types/api.ts`, `lib/api.ts`, `stores/appStore.ts`, `components/layout/AppShell.tsx`, `App.tsx`, `pages/HomePage.tsx`, `pages/SettingsPage.tsx`, `__tests__/App.test.tsx`
+  - `README.md`, `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `docs/implementation-roadmap.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Built local-first SQLite task persistence (`%LOCALAPPDATA%\Infinity\infinity.db`) driven by Alembic migrations (working both in dev and bundled inside PyInstaller `sys._MEIPASS`), transactional outbox coalescing (`sync_outbox`), exponential backoff recovery (`30s`–`900s`), and last-write-wins remote pull reconciliation.
+  - Added optional Supabase Auth + PostgREST client (`httpx`, TLS URL validation, per-user RLS SQL migration, Windows Credential Manager token storage via `keyring`), JSON export (credentials scrubbed), and two-step confirmed local task purge.
+  - Promoted **Tasks** to active desktop navigation (`TasksPage.tsx`), added **Tasks Overview** to `HomePage.tsx`, and added the **Sync & Data** tab in `SettingsPage.tsx`.
+- **Tests Performed:**
+  - Full quality suite: `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+  - Packaged PyInstaller sidecar build (`.\scripts\build_sidecar.ps1`) and standalone smoke test on `desktop/src-tauri/resources/backend/infinity-backend.exe` (cold launch, Alembic migration, `/api/v1/health`, `POST /api/v1/tasks`, `GET /api/v1/tasks`, `/api/v1/shutdown`)
+- **Test Results:**
+  - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (100 files formatted)
+  - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
+  - `pytest` (backend unit + integration): **164 passed** (**90% coverage** across `infinity`, including `test_database_and_tasks.py`, `test_sync_service.py`, `test_tasks_api.py`, `test_sidecar_e2e.py`, and `test_voice_roundtrip.py`)
+  - Frontend: `tsc --noEmit` Passed (0 errors); `vitest run` **6 passed** (3 test files); `vite build` Passed (`7.89 s`)
+  - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
+  - Packaged sidecar smoke test (`infinity-backend.exe`): Passed (`INFINITY_READY` handshake, `0.5.0` health check, SQLite Alembic migration, `POST /api/v1/tasks` 201, `GET /api/v1/tasks` 200, graceful shutdown)
+- **Current Status:** Completed on `feature/phase4-task-management`

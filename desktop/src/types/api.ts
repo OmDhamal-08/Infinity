@@ -318,11 +318,19 @@ export interface DesktopSettingsView {
   notifications_enabled: boolean;
 }
 
+export interface SyncSettingsView {
+  enabled: boolean;
+  supabase_url: string;
+  supabase_anon_key: string;
+  auto_sync_interval_s: number;
+}
+
 export interface SettingsResponse {
   environment: "development" | "production";
   log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   voice: VoiceSettingsView;
   desktop: DesktopSettingsView;
+  sync: SyncSettingsView;
   restart_required_for_voice: boolean;
 }
 
@@ -345,6 +353,94 @@ export interface SettingsPatchRequest {
     piper_voice: string;
   }>;
   desktop?: Partial<DesktopSettingsView>;
+  sync?: Partial<SyncSettingsView>;
+}
+
+export type TaskStatus = "todo" | "in_progress" | "done";
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+export type TaskCategory = "work" | "study" | "coding" | "personal" | "health" | "other";
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  category: TaskCategory;
+  due_at: string | null;
+  estimated_minutes: number | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  sync_version: number;
+}
+
+export interface TaskSummary {
+  total: number;
+  todo: number;
+  in_progress: number;
+  completed: number;
+  pending: number;
+  overdue: number;
+  completion_pct: number;
+  by_priority: Record<TaskPriority, number>;
+}
+
+export interface TasksResponse {
+  tasks: TaskItem[];
+  summary: TaskSummary;
+}
+
+export interface TaskCreateRequest {
+  title: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  category?: TaskCategory;
+  due_at?: string | null;
+  estimated_minutes?: number | null;
+}
+
+export interface TaskUpdateRequest {
+  title?: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  category?: TaskCategory;
+  due_at?: string | null;
+  clear_due_at?: boolean;
+  estimated_minutes?: number | null;
+  clear_estimated_minutes?: boolean;
+}
+
+export type SyncStateName = "disabled" | "signed_out" | "idle" | "syncing" | "offline" | "error";
+
+export interface SyncStatus {
+  enabled: boolean;
+  configured: boolean;
+  authenticated: boolean;
+  user_email: string | null;
+  pending_outbox: number;
+  last_sync_at: string | null;
+  last_error: string | null;
+  state: SyncStateName;
+}
+
+export interface LocalDataExport {
+  schema_version: number;
+  app_version: string;
+  exported_at: string;
+  tasks: TaskItem[];
+  config: Record<string, unknown>;
+  apps: Record<string, unknown>;
+  automation: Record<string, unknown>;
+  workflows: Record<string, unknown>;
+}
+
+export interface PurgeDataResponse {
+  deleted_count: number;
+  summary: TaskSummary;
 }
 
 export interface NudgeAction {

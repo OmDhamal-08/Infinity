@@ -20,12 +20,21 @@ import type {
   GmailShortcut,
   GmailShortcutUpsertRequest,
   LiveTranscript,
+  LocalDataExport,
   MicTestResponse,
   OpenBrowserProfileRequest,
   PlacementTemplateRequest,
   SettingsPatchRequest,
   SettingsResponse,
   StatusResponse,
+  SyncStatus,
+  TaskCategory,
+  TaskCreateRequest,
+  TaskItem,
+  TaskPriority,
+  TaskStatus,
+  TaskSummary,
+  TaskUpdateRequest,
   VoiceLifecycleStatus,
   VoiceStateResponse,
   WebsiteBookmark,
@@ -78,12 +87,34 @@ interface AppStore {
   micTestResult: MicTestResponse | null;
   micTestError: string | null;
   modelsDownloading: boolean;
+  tasks: TaskItem[];
+  taskSummary: TaskSummary | null;
+  tasksLoading: boolean;
+  syncStatus: SyncStatus | null;
+  syncBusy: boolean;
   notice: { kind: "info" | "success" | "error"; text: string } | null;
 
   setActiveSection: (section: NavSection) => void;
   clearNotice: () => void;
   initialize: () => Promise<void>;
   refreshStatus: () => Promise<void>;
+  refreshTasks: (filters?: {
+    status?: TaskStatus;
+    priority?: TaskPriority;
+    category?: TaskCategory;
+    search?: string;
+  }) => Promise<void>;
+  createTask: (req: TaskCreateRequest) => Promise<void>;
+  updateTask: (taskId: string, req: TaskUpdateRequest) => Promise<void>;
+  completeTask: (taskId: string) => Promise<void>;
+  reopenTask: (taskId: string) => Promise<void>;
+  deleteTask: (taskId: string) => Promise<void>;
+  refreshSyncStatus: () => Promise<void>;
+  signInSync: (email: string, password: string) => Promise<void>;
+  signOutSync: () => Promise<void>;
+  triggerSyncNow: () => Promise<void>;
+  exportLocalBundle: () => Promise<LocalDataExport | null>;
+  purgeAllLocalTasks: () => Promise<void>;
   refreshAutomation: () => Promise<void>;
   refreshDevices: () => Promise<void>;
   saveApp: (req: AppUpsertRequest) => Promise<void>;
@@ -159,6 +190,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   micTestResult: null,
   micTestError: null,
   modelsDownloading: false,
+  tasks: [],
+  taskSummary: null,
+  tasksLoading: false,
+  syncStatus: null,
+  syncBusy: false,
   notice: null,
 
   setActiveSection: (section) => set({ activeSection: section }),
@@ -178,6 +214,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         workflows,
         shortcuts,
         browserProfiles,
+        tasksRes,
+        syncStatus,
       ] = await Promise.all([
         client.getStatus(),
         client.getSettings(),
@@ -191,6 +229,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
           folder_bookmarks: [] as FolderBookmark[],
         })),
         client.getBrowserProfiles().catch(() => [] as BrowserProfile[]),
+        client.getTasks().catch(() => ({ tasks: [] as TaskItem[], summary: null })),
+        client.getSyncStatus().catch(() => null as SyncStatus | null),
       ]);
 
       applyThemeClass(settings.desktop.theme);
@@ -208,6 +248,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         websiteBookmarks: shortcuts.website_bookmarks ?? [],
         folderBookmarks: shortcuts.folder_bookmarks,
         browserProfiles,
+        tasks: tasksRes.tasks,
+        taskSummary: tasksRes.summary,
+        syncStatus,
         activity: status.recent_activity,
         autostartEnabled,
         connectionStatus: "connected",
@@ -251,6 +294,221 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!client) return;
     const status = await client.getStatus();
     set({ status, voice: status.voice, activity: status.recent_activity });
+  },
+
+  refreshTasks: async (filters) => {
+    const client = get().client;
+    if (!client) return;
+    set({ tasksLoading: true });
+    try {
+      const res = await client.getTasks(filters);
+      set({ tasks: res.tasks, taskSummary: res.summary });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to load tasks.",
+        },
+      });
+    } finally {
+      set({ tasksLoading: false });
+    }
+  },
+
+  createTask: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const created = await client.createTask(req);
+      await get().refreshTasks();
+      set({ notice: { kind: "success", text: `Added task "${created.title}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to create task.",
+        },
+      });
+    }
+  },
+
+  updateTask: async (taskId, req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const updated = await client.updateTask(taskId, req);
+      await get().refreshTasks();
+      set({ notice: { kind: "success", text: `Updated task "${updated.title}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to update task.",
+        },
+      });
+    }
+  },
+
+  completeTask: async (taskId) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const done = await client.completeTask(taskId);
+      await get().refreshTasks();
+      set({ notice: { kind: "success", text: `Completed "${done.title}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to complete task.",
+        },
+      });
+    }
+  },
+
+  reopenTask: async (taskId) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const reopened = await client.reopenTask(taskId);
+      await get().refreshTasks();
+      set({ notice: { kind: "info", text: `Reopened "${reopened.title}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to reopen task.",
+        },
+      });
+    }
+  },
+
+  deleteTask: async (taskId) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const removed = await client.deleteTask(taskId);
+      await get().refreshTasks();
+      set({ notice: { kind: "info", text: `Deleted "${removed.title}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to delete task.",
+        },
+      });
+    }
+  },
+
+  refreshSyncStatus: async () => {
+    const client = get().client;
+    if (!client) return;
+    const syncStatus = await client.getSyncStatus();
+    set({ syncStatus });
+  },
+
+  signInSync: async (email, password) => {
+    const client = get().client;
+    if (!client) return;
+    set({ syncBusy: true, notice: null });
+    try {
+      const syncStatus = await client.syncLogin(email, password);
+      await get().refreshTasks();
+      set({
+        syncStatus,
+        notice: { kind: "success", text: `Signed in as ${syncStatus.user_email ?? email}.` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Supabase sign-in failed.",
+        },
+      });
+    } finally {
+      set({ syncBusy: false });
+    }
+  },
+
+  signOutSync: async () => {
+    const client = get().client;
+    if (!client) return;
+    set({ syncBusy: true });
+    try {
+      const syncStatus = await client.syncLogout();
+      set({
+        syncStatus,
+        notice: { kind: "info", text: "Signed out of cloud sync. Local tasks were kept." },
+      });
+    } finally {
+      set({ syncBusy: false });
+    }
+  },
+
+  triggerSyncNow: async () => {
+    const client = get().client;
+    if (!client) return;
+    set({ syncBusy: true });
+    try {
+      const syncStatus = await client.syncNow();
+      await get().refreshTasks();
+      set({
+        syncStatus,
+        notice: {
+          kind: syncStatus.state === "error" || syncStatus.state === "offline" ? "error" : "success",
+          text: syncStatus.last_error
+            ? `Sync status (${syncStatus.state}): ${syncStatus.last_error}`
+            : "Cloud sync completed.",
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Cloud sync failed.",
+        },
+      });
+    } finally {
+      set({ syncBusy: false });
+    }
+  },
+
+  exportLocalBundle: async () => {
+    const client = get().client;
+    if (!client) return null;
+    try {
+      const bundle = await client.exportLocalData();
+      set({ notice: { kind: "success", text: `Exported ${bundle.tasks.length} local task(s).` } });
+      return bundle;
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to export local data.",
+        },
+      });
+      return null;
+    }
+  },
+
+  purgeAllLocalTasks: async () => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const res = await client.purgeLocalTasks();
+      set({
+        tasks: [],
+        taskSummary: res.summary,
+        notice: { kind: "info", text: `Deleted ${res.deleted_count} local task(s).` },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to delete local tasks.",
+        },
+      });
+    }
   },
 
   refreshAutomation: async () => {
@@ -694,10 +952,31 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (envelope.type === "auth.ok") {
       const voice = data.voice as VoiceStateResponse | undefined;
       const recent = data.recent_activity as ActivityItem[] | undefined;
+      const summary = data.tasks_summary as TaskSummary | undefined;
+      const sync = data.sync_status as SyncStatus | undefined;
       set((state) => ({
         voice: voice ?? state.voice,
         activity: recent ?? state.activity,
+        taskSummary: summary ?? state.taskSummary,
+        syncStatus: sync ?? state.syncStatus,
       }));
+      return;
+    }
+
+    if (envelope.type === "tasks.updated") {
+      const summary = data.summary as TaskSummary | undefined;
+      if (summary) {
+        set({ taskSummary: summary });
+      }
+      void get().refreshTasks();
+      return;
+    }
+
+    if (envelope.type === "sync.status_changed") {
+      const nextSync = data as unknown as SyncStatus;
+      if (nextSync && typeof nextSync.state === "string") {
+        set({ syncStatus: nextSync });
+      }
       return;
     }
 

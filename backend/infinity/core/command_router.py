@@ -119,6 +119,20 @@ _DATE_RE = re.compile(
 _PAUSE_RE = re.compile(r"^(?:stop listening|pause listening|pause|mute|go to sleep|sleep)$")
 _HELP_RE = re.compile(r"^(?:help|help me|what can you do|list commands|show commands)$")
 _SHUTDOWN_RE = re.compile(r"^(?:exit|quit|shut down|shutdown|goodbye|bye|turn off)$")
+_CREATE_TASK_RE = re.compile(
+    r"^(?:(?:add|create|new)\s+(?:a\s+)?task(?:\s+to)?\s+(?P<title>.+)|"
+    r"remind\s+me\s+to\s+(?P<remind>.+))$"
+)
+_LIST_TASKS_RE = re.compile(
+    r"^(?:(?:list|show|view|check)\s+(?:all\s+|my\s+)?(?:(?P<pending>pending|open|active)\s+)?tasks|"
+    r"what\s+are\s+my\s+(?:(?P<pending2>pending|open|active)\s+)?tasks|"
+    r"my\s+tasks)$"
+)
+_COMPLETE_TASK_RE = re.compile(
+    r"^(?:(?:complete|finish)\s+(?:the\s+)?task\s+(?P<task>.+)|"
+    r"mark\s+(?:the\s+task\s+)?(?P<mark_task>.+?)\s+(?:as\s+)?(?:done|complete|completed|finished))$"
+)
+_DELETE_TASK_RE = re.compile(r"^(?:delete|remove)\s+(?:the\s+)?task\s+(?P<task>.+)$")
 
 
 def _clean_text(text: str) -> str:
@@ -242,6 +256,36 @@ class CommandRouter:
 
         if _SHUTDOWN_RE.match(normalized):
             return Intent(name="shutdown", raw_text=text)
+
+        create_task_match = _CREATE_TASK_RE.match(normalized)
+        if create_task_match:
+            title = (
+                create_task_match.group("title") or create_task_match.group("remind") or ""
+            ).strip()
+            if title:
+                return Intent(name="create_task", slots={"title": title}, raw_text=text)
+
+        list_tasks_match = _LIST_TASKS_RE.match(normalized)
+        if list_tasks_match:
+            pending_only = bool(
+                list_tasks_match.group("pending") or list_tasks_match.group("pending2")
+            )
+            slots = {"pending_only": "true"} if pending_only else {}
+            return Intent(name="list_tasks", slots=slots, raw_text=text)
+
+        complete_match = _COMPLETE_TASK_RE.match(normalized)
+        if complete_match:
+            target = (
+                complete_match.group("task") or complete_match.group("mark_task") or ""
+            ).strip()
+            if target:
+                return Intent(name="complete_task", slots={"task": target}, raw_text=text)
+
+        delete_match = _DELETE_TASK_RE.match(normalized)
+        if delete_match:
+            target = delete_match.group("task").strip()
+            if target:
+                return Intent(name="delete_task", slots={"task": target}, raw_text=text)
 
         wf_match = _RUN_WORKFLOW_RE.match(normalized)
         if wf_match:

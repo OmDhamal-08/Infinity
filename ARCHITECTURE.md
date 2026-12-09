@@ -1,6 +1,6 @@
 # Infinity — Technical Architecture and Engineering Decisions
 
-> Last updated: 2026-12-07 (Phase 3 — Extended Desktop Automation & Workflows, `CHANGE-006`)
+> Last updated: 2026-12-08 (Phase 4 — Task Management & Local-First Sync, `CHANGE-008`)
 
 ---
 
@@ -235,3 +235,20 @@ All components below are **Implemented and Tested** across `backend/infinity/aut
 - Added allowlisted tools: `open_browser_profile`, `open_url`, `open_gmail_account` (resolving saved shortcuts and falling back dynamically to live Chrome/Edge profiles by friendly name), `open_folder`, `open_file`, `create_folder`, and `run_workflow` (`backend/infinity/core/tools/`).
 - Extended `CommandRouter` & `Assistant` with `TargetResolver` for unified offline resolution while preserving 100% Phase 1 command compatibility, and enriched Whisper's `initial_prompt` with saved apps, workflows, shortcuts, website bookmarks, and live Chrome/Edge profile names.
 - Promoted **Automation** to active desktop navigation (`AutomationPage.tsx`) with 3 tabs (**Workflows** with live per-step WebSocket verification & custom builder using friendly profile dropdowns, **App Registry** with CRUD + `FS-004` scanner, and **Profiles, Gmail, Websites & Folders** with one-click Open Chrome/Edge & Open Gmail on live detected profiles).
+
+---
+
+## 8. Implemented: Phase 4 — Task Management & Local-First Sync (`CHANGE-008`, `ADR-0005`)
+
+All components below are **Implemented and Tested** across `backend/infinity/database/`, `backend/infinity/productivity/`, `backend/infinity/sync/`, `backend/alembic/`, `supabase/migrations/`, `backend/infinity/api/`, and `desktop/src/pages/TasksPage.tsx` (version `0.5.0`).
+
+### 8.1 SQLite Persistence & Migrations (`backend/infinity/database/`, `backend/alembic/`)
+- **`models.py` & `0001_initial_tasks_and_sync.py`:** Defines `tasks` (UUID primary key, `status`, `priority`, `category`, `due_at`, `estimated_minutes`, `completed_at`, `deleted_at` soft-delete tombstone, monotonic `sync_version`), `sync_outbox` (coalesced mutation queue with retry attempts, `last_error`, `next_retry_at`), and `sync_state` (`user_id`, `user_email`, `last_pulled_at`, `last_sync_at`).
+- **`engine.py` (`DatabaseManager`) & `migrations.py` (`run_migrations`):** Opens `%LOCALAPPDATA%\Infinity\infinity.db` with `WAL` journaling, `foreign_keys=ON`, and `busy_timeout=5000`; executes Alembic `upgrade head` programmatically on startup from either source tree or PyInstaller `sys._MEIPASS`.
+- **`task_repository.py` (`TaskRepository`):** Encapsulates CRUD queries, pending outbox enqueueing/coalescing within the same DB transaction, first-login unsynced backfill, last-write-wins remote row convergence (preserving soft-delete tombstones), and `purge_all()`.
+- **`data_transfer.py`:** Builds `LocalDataExport` JSON bundles (scrubbing any credential keys from TOML configs) and exposes confirmed `purge_local_tasks()`.
+
+### 8.2 Domain Service, Tool Registry & Offline Sync (`backend/infinity/productivity/`, `backend/infinity/sync/`)
+- **`task_service.py` (`TaskService`):** Validates task inputs, calculates `TaskSummary` metrics (pending, completed, overdue, completion %, breakdown by priority), and publishes `tasks.updated` over `EventBus`.
+- **`credentials.py`, `supabase_client.py`, `sync_service.py`:** Lightweight `httpx` GoTrue Auth + PostgREST client (`SupabaseClient`), Windows Credential Manager token storage (`KeyringSecretStore`) plus `MemorySecretStore` for tests, optional background auto-sync scheduler with exponential retry backoff (`30s`–`900s`), and Supabase Postgres RLS schema (`supabase/migrations/001_initial_rls.sql`).
+- **`task_tools.py` & Router:** Allowlisted `create_task`, `list_tasks`, `complete_task`, and `delete_task` tools callable via voice/text commands and Phase 5 Gemini tool-calling, plus REST/WebSocket routes (`/api/v1/tasks*`, `/api/v1/sync/*`, `/api/v1/data/*`) and the desktop **Tasks** screen, Home Tasks Overview card, and **Sync & Data** settings tab.

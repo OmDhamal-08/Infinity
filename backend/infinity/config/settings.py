@@ -64,6 +64,15 @@ class DesktopSettings(BaseModel):
     notifications_enabled: bool = True
 
 
+class SyncSettings(BaseModel):
+    """Optional cloud synchronization settings for Supabase."""
+
+    enabled: bool = False
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    auto_sync_interval_s: int = Field(default=300, ge=30, le=3600)
+
+
 class Settings(BaseSettings):
     """Runtime settings for the Infinity backend."""
 
@@ -81,11 +90,13 @@ class Settings(BaseSettings):
     data_dir: Path | None = None
     log_dir: Path | None = None
     model_dir: Path | None = None
+    db_file: Path | None = None
     apps_file: Path | None = None
     automation_file: Path | None = None
     workflows_file: Path | None = None
     voice: VoiceSettings = Field(default_factory=VoiceSettings)
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
+    sync: SyncSettings = Field(default_factory=SyncSettings)
 
     @property
     def resolved_data_dir(self) -> Path:
@@ -98,6 +109,10 @@ class Settings(BaseSettings):
     @property
     def resolved_model_dir(self) -> Path:
         return self.model_dir if self.model_dir is not None else self.resolved_data_dir / "models"
+
+    @property
+    def resolved_db_file(self) -> Path:
+        return self.db_file if self.db_file is not None else self.resolved_data_dir / "infinity.db"
 
     @property
     def resolved_apps_file(self) -> Path:

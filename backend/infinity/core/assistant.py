@@ -16,6 +16,7 @@ logger = logging.getLogger("infinity.core.assistant")
 _HELP_MESSAGE = (
     "I can open applications, Chrome or Edge profiles by name, Gmail accounts, "
     "website bookmarks, folders, and saved workspace workflows, "
+    "add, list, complete, or remove tasks, "
     "tell you the current time or date, pause listening, or shut down."
 )
 
@@ -175,6 +176,43 @@ class Assistant:
                 success=tool_res.success,
                 message=tool_res.message,
                 intent="open_folder",
+                data=tool_res.data,
+            )
+
+        if intent_name == "create_task":
+            tool_res = self._registry.invoke("create_task", {"title": slots.get("title", "")})
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="create_task",
+                data=tool_res.data,
+            )
+
+        if intent_name == "list_tasks":
+            pending_only = slots.get("pending_only") == "true"
+            tool_res = self._registry.invoke("list_tasks", {"pending_only": pending_only})
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="list_tasks",
+                data=tool_res.data,
+            )
+
+        if intent_name == "complete_task":
+            tool_res = self._registry.invoke("complete_task", {"task": slots.get("task", "")})
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="complete_task",
+                data=tool_res.data,
+            )
+
+        if intent_name == "delete_task":
+            tool_res = self._registry.invoke("delete_task", {"task": slots.get("task", "")})
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="delete_task",
                 data=tool_res.data,
             )
 

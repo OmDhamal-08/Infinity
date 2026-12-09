@@ -1,5 +1,5 @@
-import { Bell, Download, Mic, RefreshCw, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { Bell, Cloud, Download, Mic, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/Switch";
 import { sendOsNotification, showNudge } from "@/lib/tauri";
 import { useAppStore } from "@/stores/appStore";
 
-type SettingsTab = "voice" | "desktop" | "diagnostics";
+type SettingsTab = "voice" | "desktop" | "sync" | "diagnostics";
 
 export function SettingsPage() {
   const {
@@ -20,15 +20,35 @@ export function SettingsPage() {
     micTestResult,
     micTestError,
     modelsDownloading,
+    syncStatus,
+    syncBusy,
     saveSettings,
     toggleAutostart,
     refreshDevices,
     runMicTest,
     downloadModels,
+    signInSync,
+    signOutSync,
+    triggerSyncNow,
+    exportLocalBundle,
+    purgeAllLocalTasks,
   } = useAppStore();
 
   const [tab, setTab] = useState<SettingsTab>("voice");
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+  const [syncUrl, setSyncUrl] = useState(settings?.sync.supabase_url ?? "");
+  const [syncAnonKey, setSyncAnonKey] = useState(settings?.sync.supabase_anon_key ?? "");
+  const [syncInterval, setSyncInterval] = useState(String(settings?.sync.auto_sync_interval_s ?? 120));
+  const [syncEmail, setSyncEmail] = useState("");
+  const [syncPassword, setSyncPassword] = useState("");
+  const [confirmPurge, setConfirmPurge] = useState(false);
+
+  useEffect(() => {
+    if (!settings) return;
+    setSyncUrl(settings.sync.supabase_url);
+    setSyncAnonKey(settings.sync.supabase_anon_key);
+    setSyncInterval(String(settings.sync.auto_sync_interval_s));
+  }, [settings]);
 
   if (!settings) {
     return (
@@ -72,6 +92,40 @@ export function SettingsPage() {
     }
   };
 
+      const handleSaveSyncConfig = async (event: FormEvent) => {
+    event.preventDefault();
+    const parsedInterval = Number(syncInterval);
+    await saveSettings({
+      sync: {
+        supabase_url: syncUrl.trim(),
+        supabase_anon_key: syncAnonKey.trim(),
+        auto_sync_interval_s:
+          Number.isFinite(parsedInterval) && parsedInterval >= 15 ? parsedInterval : 120,
+      },
+    });
+  };
+
+  const handleSyncSignIn = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!syncEmail.trim() || !syncPassword) return;
+    await signInSync(syncEmail.trim(), syncPassword);
+    setSyncPassword("");
+  };
+
+  const handleExportLocalData = async () => {
+    const bundle = await exportLocalBundle();
+    if (!bundle) return;
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `infinity-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const deviceValue =
     settings.voice.input_device === null ? "" : String(settings.voice.input_device);
 
@@ -93,6 +147,7 @@ export function SettingsPage() {
           [
             ["voice", "Voice & Audio"],
             ["desktop", "Desktop & Notifications"],
+            ["sync", "Sync & Data"],
             ["diagnostics", "Models & Diagnostics"],
           ] as const
         ).map(([id, label]) => (
@@ -446,6 +501,218 @@ export function SettingsPage() {
                   <span className="font-mono font-medium">{lastNudgeAction.actionId}</span>
                 </div>
               )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === "sync" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <Cloud className="h-4 w-4 text-[var(--text-muted)]" />
+                <CardTitle>Cloud Sync (Supabase)</CardTitle>
+              </div>
+              <Badge
+                tone={
+                  syncStatus?.state === "idle"
+                    ? "ok"
+                    : syncStatus?.state === "offline" || syncStatus?.state === "error"
+                      ? "warn"
+                      : "neutral"
+                }
+              >
+                {syncStatus?.state ?? (settings.sync.enabled ? "signed_out" : "disabled")}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Enable optional cloud sync
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Local SQLite stays primary. Pending edits queue offline and sync when signed in.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.sync.enabled}
+                  onChange={(checked) => void saveSettings({ sync: { enabled: checked } })}
+                  label="Enable optional cloud sync"
+                />
+              </div>
+
+              <form
+                onSubmit={(e) => void handleSaveSyncConfig(e)}
+                className="space-y-3 border-t border-[var(--border-subtle)] pt-3"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs text-[var(--text-secondary)]">
+                      Supabase Project URL
+                    </label>
+                    <input
+                      type="url"
+                      value={syncUrl}
+                      onChange={(e) => setSyncUrl(e.target.value)}
+                      placeholder="https://your-project.supabase.co"
+                      aria-label="Supabase Project URL"
+                      className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-[var(--text-secondary)]">
+                      Auto-Sync Interval (seconds)
+                    </label>
+                    <input
+                      type="number"
+                      min={15}
+                      max={3600}
+                      value={syncInterval}
+                      onChange={(e) => setSyncInterval(e.target.value)}
+                      aria-label="Auto-Sync Interval"
+                      className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-[var(--text-secondary)]">
+                    Supabase Anon Key
+                  </label>
+                  <input
+                    type="password"
+                    value={syncAnonKey}
+                    onChange={(e) => setSyncAnonKey(e.target.value)}
+                    placeholder="eyJhbGciOi..."
+                    aria-label="Supabase Anon Key"
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <Button type="submit" variant="secondary" size="sm">
+                  Save Sync Configuration
+                </Button>
+              </form>
+
+              <div className="border-t border-[var(--border-subtle)] pt-3">
+                {syncStatus?.authenticated ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-[var(--text-secondary)]">
+                        Signed in as{" "}
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {syncStatus.user_email ?? "Supabase user"}
+                        </span>
+                      </span>
+                      <span className="text-[var(--text-muted)]">
+                        Outbox pending: {syncStatus.pending_outbox}
+                        {syncStatus.last_sync_at
+                          ? ` · Last sync ${new Date(syncStatus.last_sync_at).toLocaleString()}`
+                          : ""}
+                      </span>
+                    </div>
+                    {syncStatus.last_error && (
+                      <div className="rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
+                        {syncStatus.last_error}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={syncBusy}
+                        onClick={() => void triggerSyncNow()}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {syncBusy ? "Syncing..." : "Sync Now"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={syncBusy}
+                        onClick={() => void signOutSync()}
+                      >
+                        Sign Out
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={(e) => void handleSyncSignIn(e)} className="space-y-2.5">
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      Sign in with your Supabase Auth credentials. Tokens are stored in Windows
+                      Credential Manager rather than plain-text config files.
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="email"
+                        value={syncEmail}
+                        onChange={(e) => setSyncEmail(e.target.value)}
+                        placeholder="Email"
+                        aria-label="Sync email"
+                        className="h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                      />
+                      <input
+                        type="password"
+                        value={syncPassword}
+                        onChange={(e) => setSyncPassword(e.target.value)}
+                        placeholder="Password"
+                        aria-label="Sync password"
+                        className="h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <Button type="submit" variant="primary" size="sm" disabled={syncBusy}>
+                      {syncBusy ? "Signing in..." : "Sign In & Sync"}
+                    </Button>
+                  </form>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Local Data Controls</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={() => void handleExportLocalData()}>
+                  <Download className="h-3.5 w-3.5" />
+                  Export Local Data (JSON)
+                </Button>
+
+                {!confirmPurge ? (
+                  <Button variant="danger" size="sm" onClick={() => setConfirmPurge(true)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete All Local Tasks
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setConfirmPurge(false);
+                        void purgeAllLocalTasks();
+                      }}
+                    >
+                      Confirm Delete All Tasks
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setConfirmPurge(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-[var(--text-muted)]">
+                Exports include local tasks and non-secret configuration only. Deleting local tasks
+                clears SQLite tasks and pending sync entries on this machine.
+              </p>
             </CardContent>
           </Card>
         </div>
