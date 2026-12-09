@@ -4,6 +4,7 @@ import {
   Clock,
   Pencil,
   Plus,
+  Repeat,
   Search,
   Trash2,
 } from "lucide-react";
@@ -12,7 +13,13 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { useAppStore } from "@/stores/appStore";
-import type { TaskCategory, TaskItem, TaskPriority, TaskStatus } from "@/types/api";
+import type {
+  TaskCategory,
+  TaskItem,
+  TaskPriority,
+  TaskRecurrence,
+  TaskStatus,
+} from "@/types/api";
 
 const PRIORITIES: TaskPriority[] = ["low", "medium", "high", "urgent"];
 const CATEGORIES: TaskCategory[] = ["work", "study", "coding", "personal", "health", "other"];
@@ -54,6 +61,7 @@ export function TasksPage() {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [category, setCategory] = useState<TaskCategory>("work");
+  const [recurrence, setRecurrence] = useState<TaskRecurrence>("none");
   const [dueLocal, setDueLocal] = useState("");
   const [estimatedMinutes, setEstimatedMinutes] = useState("");
   const [showMoreFields, setShowMoreFields] = useState(false);
@@ -61,6 +69,7 @@ export function TasksPage() {
   const [statusFilter, setStatusFilter] = useState<"all" | TaskStatus>("all");
   const [priorityFilter, setPriorityFilter] = useState<"all" | TaskPriority>("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | TaskCategory>("all");
+  const [recurrenceFilter, setRecurrenceFilter] = useState<"all" | TaskRecurrence>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
@@ -69,6 +78,7 @@ export function TasksPage() {
   const [editStatus, setEditStatus] = useState<TaskStatus>("todo");
   const [editPriority, setEditPriority] = useState<TaskPriority>("medium");
   const [editCategory, setEditCategory] = useState<TaskCategory>("work");
+  const [editRecurrence, setEditRecurrence] = useState<TaskRecurrence>("none");
   const [editDueLocal, setEditDueLocal] = useState("");
   const [editEstimate, setEditEstimate] = useState("");
 
@@ -78,12 +88,13 @@ export function TasksPage() {
       if (statusFilter !== "all" && t.status !== statusFilter) return false;
       if (priorityFilter !== "all" && t.priority !== priorityFilter) return false;
       if (categoryFilter !== "all" && t.category !== categoryFilter) return false;
+      if (recurrenceFilter !== "all" && t.recurrence !== recurrenceFilter) return false;
       if (q && !t.title.toLowerCase().includes(q) && !t.description.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [tasks, statusFilter, priorityFilter, categoryFilter, searchQuery]);
+  }, [tasks, statusFilter, priorityFilter, categoryFilter, recurrenceFilter, searchQuery]);
 
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
@@ -95,11 +106,13 @@ export function TasksPage() {
       description: description.trim(),
       priority,
       category,
+      recurrence,
       due_at: dueLocal ? new Date(dueLocal).toISOString() : null,
       estimated_minutes: est && est > 0 ? est : null,
     });
     setTitle("");
     setDescription("");
+    setRecurrence("none");
     setDueLocal("");
     setEstimatedMinutes("");
   };
@@ -111,6 +124,7 @@ export function TasksPage() {
     setEditStatus(task.status);
     setEditPriority(task.priority);
     setEditCategory(task.category);
+    setEditRecurrence(task.recurrence);
     setEditDueLocal(toDatetimeLocalValue(task.due_at));
     setEditEstimate(task.estimated_minutes !== null ? String(task.estimated_minutes) : "");
   };
@@ -125,6 +139,7 @@ export function TasksPage() {
       status: editStatus,
       priority: editPriority,
       category: editCategory,
+      recurrence: editRecurrence,
       due_at: editDueLocal ? new Date(editDueLocal).toISOString() : null,
       clear_due_at: !editDueLocal && editingTask.due_at !== null,
       estimated_minutes: parsedEst && parsedEst > 0 ? parsedEst : null,
@@ -205,6 +220,16 @@ export function TasksPage() {
                     Category: {c}
                   </option>
                 ))}
+              </select>
+
+              <select
+                value={recurrence}
+                onChange={(e) => setRecurrence(e.target.value as TaskRecurrence)}
+                aria-label="New task repeat"
+                className="h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+              >
+                <option value="none">Repeat: Once</option>
+                <option value="daily">Repeat: Daily</option>
               </select>
 
               <Button type="submit" variant="primary">
@@ -313,6 +338,17 @@ export function TasksPage() {
                 </option>
               ))}
             </select>
+
+            <select
+              value={recurrenceFilter}
+              onChange={(e) => setRecurrenceFilter(e.target.value as "all" | TaskRecurrence)}
+              aria-label="Filter by repeat"
+              className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--text-primary)]"
+            >
+              <option value="all">All schedules</option>
+              <option value="daily">Daily</option>
+              <option value="none">One-time</option>
+            </select>
           </div>
         </CardHeader>
 
@@ -381,6 +417,15 @@ export function TasksPage() {
                                 {c}
                               </option>
                             ))}
+                          </select>
+                          <select
+                            value={editRecurrence}
+                            onChange={(e) => setEditRecurrence(e.target.value as TaskRecurrence)}
+                            aria-label="Edit task repeat"
+                            className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs text-[var(--text-primary)]"
+                          >
+                            <option value="none">Once</option>
+                            <option value="daily">Daily</option>
                           </select>
                         </div>
 
@@ -463,6 +508,12 @@ export function TasksPage() {
                               </span>
                               <Badge tone={priorityTone(task.priority)}>{task.priority}</Badge>
                               <Badge tone="neutral">{task.category}</Badge>
+                              {task.recurrence === "daily" && (
+                                <Badge tone="accent">
+                                  <Repeat className="h-3 w-3" />
+                                  Daily
+                                </Badge>
+                              )}
                               {isOverdue && <Badge tone="error">Overdue</Badge>}
                             </div>
 

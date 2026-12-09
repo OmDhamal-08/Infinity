@@ -35,6 +35,7 @@ for pkg in (
     "sounddevice",
     "alembic",
     "keyring",
+    "google.genai",
 ):
     try:
         pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)

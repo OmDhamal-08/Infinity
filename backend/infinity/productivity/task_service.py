@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel
 
@@ -13,8 +14,10 @@ from infinity.database.task_repository import (
     TaskCategory,
     TaskPriority,
     TaskRecord,
+    TaskRecurrence,
     TaskRepository,
     TaskStatus,
+    local_today,
 )
 
 
@@ -44,6 +47,28 @@ class TaskService:
         self._repo = repo
         self._events = events
         self._should_enqueue_sync = should_enqueue_sync or (lambda: False)
+        self._lock = threading.RLock()
+        self._last_rollover_date: date | None = None
+
+    def rollover_daily_tasks(
+        self,
+        *,
+        today: date | None = None,
+        notify: bool = True,
+    ) -> int:
+        """Reset daily tasks once per local calendar day and notify listeners if changed."""
+        target_day = today or local_today()
+        with self._lock:
+            if today is None and self._last_rollover_date == target_day:
+                return 0
+            count = self._repo.rollover_daily_tasks(
+                today=target_day,
+                enqueue_sync=self._should_enqueue_sync(),
+            )
+            self._last_rollover_date = target_day
+        if notify and count > 0:
+            self._publish_updated(action="rolled_over", task_id=None)
+        return count
 
     def list_tasks(
         self,
@@ -51,12 +76,15 @@ class TaskService:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         category: TaskCategory | None = None,
+        recurrence: TaskRecurrence | None = None,
         search: str | None = None,
     ) -> list[TaskRecord]:
+        self.rollover_daily_tasks()
         return self._repo.list_tasks(
             status=status,
             priority=priority,
             category=category,
+            recurrence=recurrence,
             search=search,
         )
 
@@ -70,6 +98,7 @@ class TaskService:
         return self._repo.find_by_title(id_or_title)
 
     def summary(self, *, now: datetime | None = None) -> TaskSummary:
+        self.rollover_daily_tasks()
         tasks = self._repo.list_tasks()
         total = len(tasks)
         todo = sum(1 for t in tasks if t.status == "todo")
@@ -110,6 +139,7 @@ class TaskService:
         status: TaskStatus = "todo",
         priority: TaskPriority = "medium",
         category: TaskCategory = "other",
+        recurrence: TaskRecurrence = "none",
         due_at: datetime | None = None,
         estimated_minutes: int | None = None,
     ) -> TaskRecord:
@@ -122,6 +152,7 @@ class TaskService:
             status=status,
             priority=priority,
             category=category,
+            recurrence=recurrence,
             due_at=due_at,
             estimated_minutes=estimated_minutes,
             enqueue_sync=self._should_enqueue_sync(),
@@ -138,6 +169,7 @@ class TaskService:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         category: TaskCategory | None = None,
+        recurrence: TaskRecurrence | None = None,
         due_at: datetime | None = None,
         clear_due_at: bool = False,
         estimated_minutes: int | None = None,
@@ -152,6 +184,7 @@ class TaskService:
             status=status,
             priority=priority,
             category=category,
+            recurrence=recurrence,
             due_at=due_at,
             clear_due_at=clear_due_at,
             estimated_minutes=estimated_minutes,
@@ -185,6 +218,10 @@ class TaskService:
         return None
 
     def notify_changed(self, *, action: str = "synced") -> None:
+        if action == "synced":
+            with self._lock:
+                self._last_rollover_date = None
+            self.rollover_daily_tasks(notify=False)
         self._publish_updated(action=action, task_id=None)
 
     def _publish_updated(self, *, action: str, task_id: str | None) -> None:

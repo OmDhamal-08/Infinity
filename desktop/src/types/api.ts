@@ -325,12 +325,25 @@ export interface SyncSettingsView {
   auto_sync_interval_s: number;
 }
 
+export type AIConfirmationMode = "destructive" | "all";
+
+export interface AISettingsView {
+  enabled: boolean;
+  model: string;
+  confirmation_mode: AIConfirmationMode;
+  max_plan_steps: number;
+  timeout_s: number;
+  temperature: number;
+  privacy_notice_acknowledged: boolean;
+}
+
 export interface SettingsResponse {
   environment: "development" | "production";
   log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   voice: VoiceSettingsView;
   desktop: DesktopSettingsView;
   sync: SyncSettingsView;
+  ai: AISettingsView;
   restart_required_for_voice: boolean;
 }
 
@@ -354,11 +367,73 @@ export interface SettingsPatchRequest {
   }>;
   desktop?: Partial<DesktopSettingsView>;
   sync?: Partial<SyncSettingsView>;
+  ai?: Partial<AISettingsView>;
+}
+
+export interface PlannedAction {
+  step_index: number;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+  rationale: string;
+  requires_confirmation: boolean;
+}
+
+export interface ExecutionStepResult {
+  step_index: number;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+  status:
+    | "executed"
+    | "awaiting_confirmation"
+    | "confirmed"
+    | "rejected"
+    | "failed"
+    | "skipped";
+  success: boolean;
+  message: string;
+  data: Record<string, unknown>;
+}
+
+export interface PendingConfirmation {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  original_prompt: string;
+  summary: string;
+  steps: PlannedAction[];
+  current_step_index: number;
+}
+
+export interface AIModelInfo {
+  id: string;
+  display_name: string;
+}
+
+export interface AIKeyView {
+  id: string;
+  label: string;
+  masked_key: string;
+  active: boolean;
+  in_cooldown: boolean;
+}
+
+export interface AIStatus {
+  enabled: boolean;
+  available: boolean;
+  model: string;
+  api_key_configured: boolean;
+  active_key_id?: string | null;
+  keys?: AIKeyView[];
+  confirmation_mode: AIConfirmationMode;
+  privacy_notice_acknowledged: boolean;
+  pending_confirmations: PendingConfirmation[];
+  last_error: string | null;
 }
 
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type TaskCategory = "work" | "study" | "coding" | "personal" | "health" | "other";
+export type TaskRecurrence = "none" | "daily";
 
 export interface TaskItem {
   id: string;
@@ -367,6 +442,8 @@ export interface TaskItem {
   status: TaskStatus;
   priority: TaskPriority;
   category: TaskCategory;
+  recurrence: TaskRecurrence;
+  recurrence_date: string | null;
   due_at: string | null;
   estimated_minutes: number | null;
   completed_at: string | null;
@@ -398,6 +475,7 @@ export interface TaskCreateRequest {
   status?: TaskStatus;
   priority?: TaskPriority;
   category?: TaskCategory;
+  recurrence?: TaskRecurrence;
   due_at?: string | null;
   estimated_minutes?: number | null;
 }
@@ -408,6 +486,7 @@ export interface TaskUpdateRequest {
   status?: TaskStatus;
   priority?: TaskPriority;
   category?: TaskCategory;
+  recurrence?: TaskRecurrence;
   due_at?: string | null;
   clear_due_at?: boolean;
   estimated_minutes?: number | null;

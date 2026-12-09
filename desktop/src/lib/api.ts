@@ -1,5 +1,7 @@
 import type {
   ActionResultResponse,
+  AIModelInfo,
+  AIStatus,
   AppInfo,
   AppUpsertRequest,
   AudioDeviceInfo,
@@ -16,6 +18,7 @@ import type {
   ModelDownloadResponse,
   ModelsStatusResponse,
   OpenBrowserProfileRequest,
+  PendingConfirmation,
   PlacementTemplateRequest,
   SettingsPatchRequest,
   SettingsResponse,
@@ -354,5 +357,58 @@ export class InfinityApiClient {
       method: "POST",
       body: JSON.stringify({ confirm: true }),
     });
+  }
+
+  getAiStatus(): Promise<AIStatus> {
+    return this.request<AIStatus>("/api/v1/ai/status");
+  }
+
+  saveAiKey(apiKey: string, label = ""): Promise<AIStatus> {
+    return this.request<AIStatus>("/api/v1/ai/key", {
+      method: "POST",
+      body: JSON.stringify({ api_key: apiKey, label }),
+    });
+  }
+
+  activateAiKey(keyId: string): Promise<AIStatus> {
+    return this.request<AIStatus>(`/api/v1/ai/keys/${encodeURIComponent(keyId)}/activate`, {
+      method: "POST",
+    });
+  }
+
+  removeAiKey(keyId: string): Promise<AIStatus> {
+    return this.request<AIStatus>(`/api/v1/ai/keys/${encodeURIComponent(keyId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  deleteAiKey(): Promise<AIStatus> {
+    return this.request<AIStatus>("/api/v1/ai/key", { method: "DELETE" });
+  }
+
+  testAiConnection(): Promise<ActionResultResponse> {
+    return this.request<ActionResultResponse>("/api/v1/ai/test", { method: "POST" });
+  }
+
+  getAiModels(): Promise<AIModelInfo[]> {
+    return this.request<AIModelInfo[]>("/api/v1/ai/models");
+  }
+
+  getAiConfirmations(): Promise<PendingConfirmation[]> {
+    return this.request<PendingConfirmation[]>("/api/v1/ai/confirmations");
+  }
+
+  approveAiConfirmation(confirmationId: string): Promise<CommandResponse> {
+    return this.request<CommandResponse>(
+      `/api/v1/ai/confirmations/${encodeURIComponent(confirmationId)}/approve`,
+      { method: "POST" },
+    );
+  }
+
+  rejectAiConfirmation(confirmationId: string): Promise<CommandResponse> {
+    return this.request<CommandResponse>(
+      `/api/v1/ai/confirmations/${encodeURIComponent(confirmationId)}/reject`,
+      { method: "POST" },
+    );
   }
 }

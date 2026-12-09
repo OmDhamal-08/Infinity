@@ -10,6 +10,8 @@ import {
 import { InfinityEventSocket } from "@/lib/ws";
 import type {
   ActivityItem,
+  AIModelInfo,
+  AIStatus,
   AppInfo,
   AppUpsertRequest,
   AudioDeviceInfo,
@@ -23,6 +25,7 @@ import type {
   LocalDataExport,
   MicTestResponse,
   OpenBrowserProfileRequest,
+  PendingConfirmation,
   PlacementTemplateRequest,
   SettingsPatchRequest,
   SettingsResponse,
@@ -92,6 +95,11 @@ interface AppStore {
   tasksLoading: boolean;
   syncStatus: SyncStatus | null;
   syncBusy: boolean;
+  aiStatus: AIStatus | null;
+  aiModels: AIModelInfo[];
+  aiModelsBusy: boolean;
+  aiBusy: boolean;
+  pendingConfirmations: PendingConfirmation[];
   notice: { kind: "info" | "success" | "error"; text: string } | null;
 
   setActiveSection: (section: NavSection) => void;
@@ -115,6 +123,15 @@ interface AppStore {
   triggerSyncNow: () => Promise<void>;
   exportLocalBundle: () => Promise<LocalDataExport | null>;
   purgeAllLocalTasks: () => Promise<void>;
+  refreshAiStatus: () => Promise<void>;
+  refreshAiModels: () => Promise<void>;
+  saveAiKey: (apiKey: string, label?: string) => Promise<void>;
+  activateAiKey: (keyId: string) => Promise<void>;
+  removeAiKey: (keyId: string) => Promise<void>;
+  deleteAiKey: () => Promise<void>;
+  testAiConnection: () => Promise<void>;
+  approveAiConfirmation: (confirmationId: string) => Promise<void>;
+  rejectAiConfirmation: (confirmationId: string) => Promise<void>;
   refreshAutomation: () => Promise<void>;
   refreshDevices: () => Promise<void>;
   saveApp: (req: AppUpsertRequest) => Promise<void>;
@@ -195,6 +212,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   tasksLoading: false,
   syncStatus: null,
   syncBusy: false,
+  aiStatus: null,
+  aiModels: [],
+  aiModelsBusy: false,
+  aiBusy: false,
+  pendingConfirmations: [],
   notice: null,
 
   setActiveSection: (section) => set({ activeSection: section }),
@@ -216,6 +238,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         browserProfiles,
         tasksRes,
         syncStatus,
+        aiStatus,
       ] = await Promise.all([
         client.getStatus(),
         client.getSettings(),
@@ -231,10 +254,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
         client.getBrowserProfiles().catch(() => [] as BrowserProfile[]),
         client.getTasks().catch(() => ({ tasks: [] as TaskItem[], summary: null })),
         client.getSyncStatus().catch(() => null as SyncStatus | null),
+        client.getAiStatus().catch(() => null as AIStatus | null),
       ]);
 
       applyThemeClass(settings.desktop.theme);
       await setMinimizeToTray(settings.desktop.minimize_to_tray);
+
+      const aiModels = aiStatus?.api_key_configured
+        ? await client.getAiModels().catch(() => [] as AIModelInfo[])
+        : [];
 
       set({
         client,
@@ -251,6 +279,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         tasks: tasksRes.tasks,
         taskSummary: tasksRes.summary,
         syncStatus,
+        aiStatus,
+        aiModels,
+        pendingConfirmations: aiStatus?.pending_confirmations ?? [],
         activity: status.recent_activity,
         autostartEnabled,
         connectionStatus: "connected",
@@ -796,6 +827,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (!res.success) {
         set({ notice: { kind: "info", text: res.message } });
       }
+      const pending = res.data?.pending_confirmation as PendingConfirmation | undefined;
+      if (pending) {
+        set((state) => ({
+          pendingConfirmations: [
+            ...state.pendingConfirmations.filter((item) => item.id !== pending.id),
+            pending,
+          ],
+        }));
+      }
       await get().refreshStatus();
     } catch (err) {
       set({
@@ -872,8 +912,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const updated = await client.patchSettings(patch);
       applyThemeClass(updated.desktop.theme);
       await setMinimizeToTray(updated.desktop.minimize_to_tray);
+      const aiStatus = await client.getAiStatus().catch(() => get().aiStatus);
       set({
         settings: updated,
+        aiStatus,
+        pendingConfirmations: aiStatus?.pending_confirmations ?? get().pendingConfirmations,
         notice: {
           kind: "success",
           text: updated.restart_required_for_voice
@@ -947,6 +990,213 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
+  refreshAiStatus: async () => {
+    const client = get().client;
+    if (!client) return;
+    const aiStatus = await client.getAiStatus();
+    set({ aiStatus, pendingConfirmations: aiStatus.pending_confirmations });
+  },
+
+  refreshAiModels: async () => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiModelsBusy: true });
+    try {
+      const aiModels = await client.getAiModels();
+      set({
+        aiModels,
+        notice:
+          aiModels.length > 0
+            ? { kind: "success", text: `Loaded ${aiModels.length} available Gemini models.` }
+            : { kind: "info", text: "No Gemini text models were returned for this key." },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to load Gemini models.",
+        },
+      });
+    } finally {
+      set({ aiModelsBusy: false });
+    }
+  },
+
+  saveAiKey: async (apiKey, label = "") => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const aiStatus = await client.saveAiKey(apiKey, label);
+      const aiModels = await client.getAiModels().catch(() => [] as AIModelInfo[]);
+      set({
+        aiStatus,
+        aiModels,
+        pendingConfirmations: aiStatus.pending_confirmations,
+        notice: {
+          kind: "success",
+          text: "Gemini API key added and set as active in Windows Credential Manager.",
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to save Gemini API key.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
+  activateAiKey: async (keyId) => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const aiStatus = await client.activateAiKey(keyId);
+      set({
+        aiStatus,
+        notice: { kind: "success", text: "Switched active Gemini API key." },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to switch Gemini API key.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
+  removeAiKey: async (keyId) => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const aiStatus = await client.removeAiKey(keyId);
+      const aiModels = aiStatus.api_key_configured ? get().aiModels : [];
+      set({
+        aiStatus,
+        aiModels,
+        notice: { kind: "info", text: "Removed Gemini API key from pool." },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to remove Gemini API key.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
+  deleteAiKey: async () => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const aiStatus = await client.deleteAiKey();
+      set({
+        aiStatus,
+        aiModels: [],
+        notice: { kind: "info", text: "Removed Gemini API key from Windows Credential Manager." },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to remove Gemini API key.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
+  testAiConnection: async () => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const res = await client.testAiConnection();
+      const ai = res.data?.ai as AIStatus | undefined;
+      if (!res.success) {
+        const aiModels = await client.getAiModels().catch(() => get().aiModels);
+        set((state) => ({
+          aiStatus: ai ?? state.aiStatus,
+          aiModels,
+          notice: { kind: "error", text: res.message },
+        }));
+      } else {
+        set((state) => ({
+          aiStatus: ai ?? state.aiStatus,
+          notice: { kind: "success", text: res.message },
+        }));
+      }
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Gemini connection test failed.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
+  approveAiConfirmation: async (confirmationId) => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const res = await client.approveAiConfirmation(confirmationId);
+      set((state) => ({
+        pendingConfirmations: state.pendingConfirmations.filter((c) => c.id !== confirmationId),
+        notice: { kind: res.success ? "success" : "info", text: res.message },
+      }));
+      await get().refreshStatus();
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to approve action.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
+  rejectAiConfirmation: async (confirmationId) => {
+    const client = get().client;
+    if (!client) return;
+    set({ aiBusy: true, notice: null });
+    try {
+      const res = await client.rejectAiConfirmation(confirmationId);
+      set((state) => ({
+        pendingConfirmations: state.pendingConfirmations.filter((c) => c.id !== confirmationId),
+        notice: { kind: "info", text: res.message },
+      }));
+      await get().refreshStatus();
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to cancel action.",
+        },
+      });
+    } finally {
+      set({ aiBusy: false });
+    }
+  },
+
   handleWsMessage: (envelope) => {
     const data = envelope.data ?? {};
     if (envelope.type === "auth.ok") {
@@ -954,12 +1204,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const recent = data.recent_activity as ActivityItem[] | undefined;
       const summary = data.tasks_summary as TaskSummary | undefined;
       const sync = data.sync_status as SyncStatus | undefined;
+      const ai = data.ai_status as AIStatus | undefined;
       set((state) => ({
         voice: voice ?? state.voice,
         activity: recent ?? state.activity,
         taskSummary: summary ?? state.taskSummary,
         syncStatus: sync ?? state.syncStatus,
+        aiStatus: ai ?? state.aiStatus,
+        pendingConfirmations: ai?.pending_confirmations ?? state.pendingConfirmations,
       }));
+      return;
+    }
+
+    if (envelope.type === "ai.confirmation_required") {
+      const item = data as unknown as PendingConfirmation;
+      if (item?.id) {
+        set((state) => ({
+          pendingConfirmations: [
+            ...state.pendingConfirmations.filter((c) => c.id !== item.id),
+            item,
+          ],
+        }));
+      }
+      return;
+    }
+
+    if (envelope.type === "ai.confirmation_resolved") {
+      const id = String(data.id ?? "");
+      if (id) {
+        set((state) => ({
+          pendingConfirmations: state.pendingConfirmations.filter((c) => c.id !== id),
+        }));
+      }
       return;
     }
 

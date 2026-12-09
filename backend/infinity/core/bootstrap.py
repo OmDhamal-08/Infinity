@@ -6,6 +6,11 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from infinity.ai.context_builder import ContextBuilder
+from infinity.ai.credentials import GeminiKeyStore
+from infinity.ai.gemini_client import GeminiProvider
+from infinity.ai.orchestrator import AgentOrchestrator
+from infinity.ai.permissions import PermissionManager
 from infinity.automation.app_controller import AppController
 from infinity.automation.app_store import AppStore
 from infinity.automation.automation_store import AutomationStore
@@ -70,6 +75,9 @@ class CoreComponents:
     file_controller: FileController
     workflow_store: WorkflowStore
     workflow_engine: WorkflowEngine
+    ai_key_store: GeminiKeyStore
+    ai_permissions: PermissionManager
+    agent: AgentOrchestrator
 
 
 def build_core_components(
@@ -82,6 +90,8 @@ def build_core_components(
     profile_discoverer: Callable[[], list[BrowserProfile]] = discover_browser_profiles,
     secret_store: SecretStore | None = None,
     sync_client_factory: ClientFactory | None = None,
+    ai_secret_store: SecretStore | None = None,
+    gemini_provider: GeminiProvider | None = None,
 ) -> CoreComponents:
     """Wire all local stores, SQLite DB, SyncService, tools, TargetResolver, and Assistant."""
     bus = events if events is not None else EventBus()
@@ -138,7 +148,28 @@ def build_core_components(
         workflow_store=workflow_store,
         profile_discoverer=profile_discoverer,
     )
-    assistant = Assistant(CommandRouter(), tool_registry, bus, resolver=resolver)
+    ai_key_store = GeminiKeyStore(store=ai_secret_store)
+    ai_permissions = PermissionManager(
+        tool_registry,
+        confirmation_mode=settings.ai.confirmation_mode,
+    )
+    context_builder = ContextBuilder(
+        app_store=app_store,
+        automation_store=automation_store,
+        workflow_store=workflow_store,
+        task_service=task_service,
+        profile_discoverer=profile_discoverer,
+    )
+    agent = AgentOrchestrator(
+        settings=settings.ai,
+        registry=tool_registry,
+        events=bus,
+        context_builder=context_builder,
+        key_store=ai_key_store,
+        permissions=ai_permissions,
+        provider=gemini_provider,
+    )
+    assistant = Assistant(CommandRouter(), tool_registry, bus, resolver=resolver, agent=agent)
     return CoreComponents(
         assistant=assistant,
         events=bus,
@@ -154,6 +185,9 @@ def build_core_components(
         file_controller=file_ctrl,
         workflow_store=workflow_store,
         workflow_engine=workflow_engine,
+        ai_key_store=ai_key_store,
+        ai_permissions=ai_permissions,
+        agent=agent,
     )
 
 

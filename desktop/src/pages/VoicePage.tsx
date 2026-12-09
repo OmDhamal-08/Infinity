@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { PendingConfirmationsBanner } from "@/components/ui/PendingConfirmationsBanner";
 import { useAppStore } from "@/stores/appStore";
 
 export function VoicePage() {
@@ -35,6 +36,8 @@ export function VoicePage() {
           Push-to-Talk.
         </p>
       </div>
+
+      <PendingConfirmationsBanner />
 
       <Card>
         <CardContent className="flex flex-col items-center py-8 text-center">

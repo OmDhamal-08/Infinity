@@ -23,7 +23,7 @@ else:
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Isolate Windows app directories, INFINITY_* env vars, and CWD per test."""
     for key in list(os.environ):
-        if key.startswith("INFINITY_"):
+        if key.startswith("INFINITY_") or key == "GEMINI_API_KEY":
             monkeypatch.delenv(key, raising=False)
 
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))

@@ -119,6 +119,12 @@ _DATE_RE = re.compile(
 _PAUSE_RE = re.compile(r"^(?:stop listening|pause listening|pause|mute|go to sleep|sleep)$")
 _HELP_RE = re.compile(r"^(?:help|help me|what can you do|list commands|show commands)$")
 _SHUTDOWN_RE = re.compile(r"^(?:exit|quit|shut down|shutdown|goodbye|bye|turn off)$")
+_CREATE_DAILY_TASK_RE = re.compile(
+    r"^(?:(?:add|create|new)\s+(?:a\s+)?daily\s+task(?:\s+to)?\s+(?P<title>.+)|"
+    r"(?:add|create|new)\s+(?:a\s+)?task\s+(?:every\s*day|everyday|daily)(?:\s+to)?\s+(?P<title_after>.+)|"
+    r"remind\s+me\s+(?:daily|every\s*day|everyday)\s+to\s+(?P<remind>.+)|"
+    r"(?:(?:add|create|new)\s+(?:a\s+)?task(?:\s+to)?|remind\s+me\s+to)\s+(?P<title_end>.+?)\s+(?:every\s*day|everyday))$"
+)
 _CREATE_TASK_RE = re.compile(
     r"^(?:(?:add|create|new)\s+(?:a\s+)?task(?:\s+to)?\s+(?P<title>.+)|"
     r"remind\s+me\s+to\s+(?P<remind>.+))$"
@@ -256,6 +262,22 @@ class CommandRouter:
 
         if _SHUTDOWN_RE.match(normalized):
             return Intent(name="shutdown", raw_text=text)
+
+        daily_task_match = _CREATE_DAILY_TASK_RE.match(normalized)
+        if daily_task_match:
+            title = (
+                daily_task_match.group("title")
+                or daily_task_match.group("title_after")
+                or daily_task_match.group("remind")
+                or daily_task_match.group("title_end")
+                or ""
+            ).strip()
+            if title:
+                return Intent(
+                    name="create_task",
+                    slots={"title": title, "recurrence": "daily"},
+                    raw_text=text,
+                )
 
         create_task_match = _CREATE_TASK_RE.match(normalized)
         if create_task_match:

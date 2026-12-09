@@ -114,3 +114,21 @@ def test_is_stray_wake_or_greeting() -> None:
     assert is_stray_wake_or_greeting("Hey Infinity") is True
     assert is_stray_wake_or_greeting("what time it is") is False
     assert is_stray_wake_or_greeting("Hey Infinity, open Chrome") is False
+
+
+@pytest.mark.parametrize(
+    ("utterance", "expected_title"),
+    [
+        ("add daily task drink water", "drink water"),
+        ("create a daily task to review flashcards", "review flashcards"),
+        ("remind me daily to stretch", "stretch"),
+        ("remind me every day to check placements", "check placements"),
+        ("add task read 20 pages every day", "read 20 pages"),
+    ],
+)
+def test_route_daily_task_creation(utterance: str, expected_title: str) -> None:
+    router = CommandRouter()
+    intent = router.route(utterance)
+    assert intent.name == "create_task"
+    assert intent.slots["title"] == expected_title
+    assert intent.slots["recurrence"] == "daily"

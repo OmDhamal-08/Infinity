@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -17,6 +17,28 @@ from infinity.database.models import SyncOutboxModel, SyncStateModel, TaskModel,
 TaskStatus = Literal["todo", "in_progress", "done"]
 TaskPriority = Literal["low", "medium", "high", "urgent"]
 TaskCategory = Literal["work", "study", "coding", "personal", "health", "other"]
+TaskRecurrence = Literal["none", "daily"]
+
+
+def local_today() -> date:
+    """Return the current calendar date in the user's local timezone."""
+    return datetime.now().astimezone().date()
+
+
+def _shift_due_to_local_date(due_at: datetime, target_date: date) -> datetime:
+    local_due = _as_utc(due_at)
+    assert local_due is not None
+    wall = local_due.astimezone()
+    shifted_local = datetime(
+        target_date.year,
+        target_date.month,
+        target_date.day,
+        wall.hour,
+        wall.minute,
+        wall.second,
+        wall.microsecond,
+    )
+    return shifted_local.astimezone(UTC)
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -41,6 +63,8 @@ class TaskRecord(BaseModel):
     status: TaskStatus = "todo"
     priority: TaskPriority = "medium"
     category: TaskCategory = "other"
+    recurrence: TaskRecurrence = "none"
+    recurrence_date: str | None = None
     due_at: datetime | None = None
     estimated_minutes: int | None = None
     completed_at: datetime | None = None
@@ -72,6 +96,8 @@ def _to_record(model: TaskModel) -> TaskRecord:
         status=model.status,  # type: ignore[arg-type]
         priority=model.priority,  # type: ignore[arg-type]
         category=model.category,  # type: ignore[arg-type]
+        recurrence=model.recurrence,  # type: ignore[arg-type]
+        recurrence_date=model.recurrence_date,
         due_at=_as_utc(model.due_at),
         estimated_minutes=model.estimated_minutes,
         completed_at=_as_utc(model.completed_at),
@@ -90,6 +116,8 @@ def _task_sync_payload(model: TaskModel) -> dict[str, Any]:
         "status": model.status,
         "priority": model.priority,
         "category": model.category,
+        "recurrence": model.recurrence,
+        "recurrence_date": model.recurrence_date,
         "due_at": _iso_or_none(model.due_at),
         "estimated_minutes": model.estimated_minutes,
         "completed_at": _iso_or_none(model.completed_at),
@@ -139,12 +167,17 @@ class TaskRepository:
         status: TaskStatus = "todo",
         priority: TaskPriority = "medium",
         category: TaskCategory = "other",
+        recurrence: TaskRecurrence = "none",
+        recurrence_date: str | None = None,
         due_at: datetime | None = None,
         estimated_minutes: int | None = None,
         enqueue_sync: bool = True,
     ) -> TaskRecord:
         now = utc_now()
         completed_at = now if status == "done" else None
+        active_rec_date = (
+            (recurrence_date or local_today().isoformat()) if recurrence == "daily" else None
+        )
         model = TaskModel(
             id=str(uuid.uuid4()),
             title=title.strip(),
@@ -152,6 +185,8 @@ class TaskRepository:
             status=status,
             priority=priority,
             category=category,
+            recurrence=recurrence,
+            recurrence_date=active_rec_date,
             due_at=_as_utc(due_at),
             estimated_minutes=estimated_minutes,
             completed_at=completed_at,
@@ -181,6 +216,7 @@ class TaskRepository:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         category: TaskCategory | None = None,
+        recurrence: TaskRecurrence | None = None,
         search: str | None = None,
         include_deleted: bool = False,
     ) -> list[TaskRecord]:
@@ -194,6 +230,8 @@ class TaskRepository:
                 stmt = stmt.where(TaskModel.priority == priority)
             if category is not None:
                 stmt = stmt.where(TaskModel.category == category)
+            if recurrence is not None:
+                stmt = stmt.where(TaskModel.recurrence == recurrence)
             if search and search.strip():
                 needle = f"%{search.strip().lower()}%"
                 stmt = stmt.where(
@@ -234,6 +272,7 @@ class TaskRepository:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         category: TaskCategory | None = None,
+        recurrence: TaskRecurrence | None = None,
         due_at: datetime | None = None,
         clear_due_at: bool = False,
         estimated_minutes: int | None = None,
@@ -262,6 +301,13 @@ class TaskRepository:
                 model.priority = priority
             if category is not None:
                 model.category = category
+            if recurrence is not None:
+                model.recurrence = recurrence
+                if recurrence == "daily":
+                    if model.recurrence_date is None:
+                        model.recurrence_date = local_today().isoformat()
+                else:
+                    model.recurrence_date = None
             if clear_due_at:
                 model.due_at = None
             elif due_at is not None:
@@ -278,6 +324,44 @@ class TaskRepository:
                 _enqueue_task_outbox(session, model, operation="upsert")
             session.flush()
             return _to_record(model)
+
+    def rollover_daily_tasks(
+        self,
+        *,
+        today: date | None = None,
+        enqueue_sync: bool = True,
+    ) -> int:
+        """Reset daily recurring tasks whose active local date precedes today."""
+        target_day = today or local_today()
+        today_str = target_day.isoformat()
+        with self._db.session() as session:
+            rows = (
+                session.execute(
+                    select(TaskModel).where(
+                        TaskModel.deleted_at.is_(None),
+                        TaskModel.recurrence == "daily",
+                        TaskModel.recurrence_date.is_(None)
+                        | (TaskModel.recurrence_date < today_str),
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not rows:
+                return 0
+
+            now = utc_now()
+            for model in rows:
+                model.status = "todo"
+                model.completed_at = None
+                model.recurrence_date = today_str
+                if model.due_at is not None:
+                    model.due_at = _shift_due_to_local_date(model.due_at, target_day)
+                model.updated_at = now
+                model.sync_version += 1
+                if enqueue_sync:
+                    _enqueue_task_outbox(session, model, operation="upsert")
+            return len(rows)
 
     def soft_delete(self, task_id: str, *, enqueue_sync: bool = True) -> bool:
         with self._db.session() as session:
@@ -424,6 +508,12 @@ class TaskRepository:
                 local.status = str(row.get("status") or "todo")
                 local.priority = str(row.get("priority") or "medium")
                 local.category = str(row.get("category") or "other")
+                raw_rec = str(row.get("recurrence") or "none")
+                local.recurrence = raw_rec if raw_rec in ("none", "daily") else "none"
+                raw_rec_date = row.get("recurrence_date")
+                local.recurrence_date = (
+                    str(raw_rec_date) if isinstance(raw_rec_date, str) and raw_rec_date else None
+                )
                 local.due_at = _parse_dt(row.get("due_at"))
                 est = row.get("estimated_minutes")
                 local.estimated_minutes = int(est) if est is not None else None

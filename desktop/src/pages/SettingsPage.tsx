@@ -1,4 +1,4 @@
-import { Bell, Cloud, Download, Mic, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Bell, Bot, Cloud, Download, KeyRound, Mic, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/Switch";
 import { sendOsNotification, showNudge } from "@/lib/tauri";
 import { useAppStore } from "@/stores/appStore";
 
-type SettingsTab = "voice" | "desktop" | "sync" | "diagnostics";
+type SettingsTab = "voice" | "ai" | "desktop" | "sync" | "diagnostics";
 
 export function SettingsPage() {
   const {
@@ -22,6 +22,10 @@ export function SettingsPage() {
     modelsDownloading,
     syncStatus,
     syncBusy,
+    aiStatus,
+    aiModels,
+    aiModelsBusy,
+    aiBusy,
     saveSettings,
     toggleAutostart,
     refreshDevices,
@@ -32,10 +36,19 @@ export function SettingsPage() {
     triggerSyncNow,
     exportLocalBundle,
     purgeAllLocalTasks,
+    refreshAiModels,
+    saveAiKey,
+    activateAiKey,
+    removeAiKey,
+    deleteAiKey,
+    testAiConnection,
   } = useAppStore();
 
   const [tab, setTab] = useState<SettingsTab>("voice");
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+  const [geminiKeyLabel, setGeminiKeyLabel] = useState("");
+  const [geminiApiKey, setGeminiApiKey] = useState("");
+  const [customModelId, setCustomModelId] = useState(settings?.ai.model ?? "");
   const [syncUrl, setSyncUrl] = useState(settings?.sync.supabase_url ?? "");
   const [syncAnonKey, setSyncAnonKey] = useState(settings?.sync.supabase_anon_key ?? "");
   const [syncInterval, setSyncInterval] = useState(String(settings?.sync.auto_sync_interval_s ?? 120));
@@ -48,6 +61,7 @@ export function SettingsPage() {
     setSyncUrl(settings.sync.supabase_url);
     setSyncAnonKey(settings.sync.supabase_anon_key);
     setSyncInterval(String(settings.sync.auto_sync_interval_s));
+    setCustomModelId(settings.ai.model);
   }, [settings]);
 
   if (!settings) {
@@ -126,6 +140,31 @@ export function SettingsPage() {
     URL.revokeObjectURL(url);
   };
 
+  const handleSaveGeminiKey = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!geminiApiKey.trim()) return;
+    await saveAiKey(geminiApiKey.trim(), geminiKeyLabel.trim());
+    setGeminiApiKey("");
+    setGeminiKeyLabel("");
+  };
+
+  const handleApplyCustomModel = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = customModelId.trim();
+    if (trimmed.length < 3) return;
+    await saveSettings({ ai: { model: trimmed } });
+  };
+
+  const fallbackModels = [
+    { id: "gemini-3.6-flash", display_name: "Gemini 3.6 Flash" },
+    { id: "gemini-3.5-flash-lite", display_name: "Gemini 3.5 Flash-Lite" },
+    { id: "gemini-3.8-flash", display_name: "Gemini 3.8 Flash" },
+  ];
+  const modelOptions = aiModels.length > 0 ? aiModels : fallbackModels;
+  const hasCurrentModel = modelOptions.some((m) => m.id === settings.ai.model);
+  const recommendedFlash =
+    aiModels.find((m) => m.id.includes("flash") && !m.id.includes("lite")) ?? aiModels[0];
+
   const deviceValue =
     settings.voice.input_device === null ? "" : String(settings.voice.input_device);
 
@@ -146,6 +185,7 @@ export function SettingsPage() {
         {(
           [
             ["voice", "Voice & Audio"],
+            ["ai", "AI Assistant"],
             ["desktop", "Desktop & Notifications"],
             ["sync", "Sync & Data"],
             ["diagnostics", "Models & Diagnostics"],
@@ -385,6 +425,265 @@ export function SettingsPage() {
                   label="Audio gain normalization"
                 />
               </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === "ai" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <Bot className="h-4 w-4 text-[var(--text-muted)]" />
+                <CardTitle>Gemini AI Routing</CardTitle>
+              </div>
+              <Badge tone={aiStatus?.available ? "ok" : "neutral"}>
+                {aiStatus?.available
+                  ? "Ready"
+                  : settings.ai.enabled
+                    ? "Key required"
+                    : "Disabled"}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                <div className="font-medium text-[var(--text-primary)]">
+                  Privacy &amp; Free-Tier Notice
+                </div>
+                <p className="mt-1">
+                  Offline commands run locally without sending requests to Gemini. When Gemini is
+                  enabled for multi-step or natural-language queries, only your prompt and minimal
+                  catalog metadata (app/workflow/bookmark names and active task titles) are sent.
+                  Google&rsquo;s Gemini API free tier may use submitted prompts to improve Google
+                  products. Raw activity logs and credentials are never sent.
+                </p>
+                <label className="mt-2.5 flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.ai.privacy_notice_acknowledged}
+                    onChange={(e) =>
+                      void saveSettings({
+                        ai: {
+                          privacy_notice_acknowledged: e.target.checked,
+                          ...(e.target.checked ? {} : { enabled: false }),
+                        },
+                      })
+                    }
+                    className="h-3.5 w-3.5 accent-[var(--accent)]"
+                  />
+                  <span>I understand how Gemini handles prompts and want to configure AI routing.</span>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Enable Gemini AI fallback
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Use Gemini when local rules cannot match a natural-language or multi-step command.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.ai.enabled}
+                  disabled={!settings.ai.privacy_notice_acknowledged}
+                  onChange={(checked) => void saveSettings({ ai: { enabled: checked } })}
+                  label="Enable Gemini AI fallback"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-[var(--border-subtle)] pt-3 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      Gemini Model
+                    </span>
+                    <button
+                      type="button"
+                      disabled={aiModelsBusy || !aiStatus?.api_key_configured}
+                      onClick={() => void refreshAiModels()}
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {aiModelsBusy ? "Refreshing..." : "Refresh models"}
+                    </button>
+                  </div>
+                  <select
+                    aria-label="Gemini Model"
+                    value={settings.ai.model}
+                    onChange={(e) => void saveSettings({ ai: { model: e.target.value } })}
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {!hasCurrentModel && (
+                      <option value={settings.ai.model}>{settings.ai.model} (Current)</option>
+                    )}
+                    {modelOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.id}
+                        {item.display_name && item.display_name !== item.id
+                          ? ` (${item.display_name})`
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {aiModels.length > 0 && !aiModels.some((m) => m.id === settings.ai.model) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]">
+                      <span>Model &ldquo;{settings.ai.model}&rdquo; is not in your key&rsquo;s live list.</span>
+                      {recommendedFlash && (
+                        <button
+                          type="button"
+                          onClick={() => void saveSettings({ ai: { model: recommendedFlash.id } })}
+                          className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          Use {recommendedFlash.id}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Confirmation Policy
+                  </span>
+                  <select
+                    value={settings.ai.confirmation_mode}
+                    onChange={(e) =>
+                      void saveSettings({
+                        ai: { confirmation_mode: e.target.value as "destructive" | "all" },
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="destructive">Confirm destructive actions (Recommended)</option>
+                    <option value="all">Confirm every AI tool call</option>
+                  </select>
+                </label>
+              </div>
+
+              <form onSubmit={(e) => void handleApplyCustomModel(e)} className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={customModelId}
+                  onChange={(e) => setCustomModelId(e.target.value)}
+                  placeholder="Or enter a custom Gemini model ID..."
+                  aria-label="Custom Gemini model ID"
+                  className="h-8 min-w-[220px] flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 font-mono text-xs text-[var(--text-primary)]"
+                />
+                <Button type="submit" variant="secondary" size="sm">
+                  Set Model ID
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[var(--text-muted)]" />
+                <CardTitle>Gemini API Key Pool</CardTitle>
+              </div>
+              <Badge tone={aiStatus?.api_key_configured ? "ok" : "warn"}>
+                {aiStatus?.api_key_configured
+                  ? `${aiStatus.keys?.length ?? 1} key(s) in Credential Manager`
+                  : "Not configured"}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <form onSubmit={(e) => void handleSaveGeminiKey(e)} className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={geminiKeyLabel}
+                  onChange={(e) => setGeminiKeyLabel(e.target.value)}
+                  placeholder="Label (e.g. Project 2)"
+                  aria-label="Gemini API key label"
+                  className="h-9 w-40 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                />
+                <input
+                  type="password"
+                  value={geminiApiKey}
+                  onChange={(e) => setGeminiApiKey(e.target.value)}
+                  placeholder="Enter Gemini API key (AIza...)"
+                  aria-label="Gemini API key"
+                  className="h-9 min-w-[200px] flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)]"
+                />
+                <Button type="submit" variant="primary" size="sm" disabled={aiBusy}>
+                  Add &amp; Use Key
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={aiBusy || !aiStatus?.api_key_configured}
+                  onClick={() => void testAiConnection()}
+                >
+                  Test Connection
+                </Button>
+                {aiStatus?.api_key_configured && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    disabled={aiBusy}
+                    onClick={() => void deleteAiKey()}
+                  >
+                    Clear All
+                  </Button>
+                )}
+              </form>
+
+              {(aiStatus?.keys?.length ?? 0) > 0 && (
+                <ul className="divide-y divide-[var(--border-subtle)] rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                  {aiStatus?.keys?.map((k) => (
+                    <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-medium text-[var(--text-primary)]">{k.label}</span>
+                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                          {k.masked_key}
+                        </span>
+                        {k.active && <Badge tone="ok">Active</Badge>}
+                        {k.in_cooldown && <Badge tone="warn">Cooldown</Badge>}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {!k.active && k.id !== "env" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={aiBusy}
+                            onClick={() => void activateAiKey(k.id)}
+                          >
+                            Use
+                          </Button>
+                        )}
+                        {k.id !== "env" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={aiBusy}
+                            onClick={() => void removeAiKey(k.id)}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <p className="text-xs text-[var(--text-muted)]">
+                Keys are stored exclusively in Windows Credential Manager and never written to{" "}
+                <code className="font-mono">config.toml</code>, SQLite, or JSON exports. On a 429
+                quota limit, Infinity pins the next available key automatically with zero retry delay
+                on subsequent requests.
+              </p>
+              {aiStatus?.last_error && (
+                <div className="rounded-md border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2 text-xs text-[var(--text-primary)]">
+                  {aiStatus.last_error}
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

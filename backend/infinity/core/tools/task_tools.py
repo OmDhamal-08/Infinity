@@ -7,7 +7,12 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from infinity.core.tool_registry import Tool, ToolResult
-from infinity.database.task_repository import TaskCategory, TaskPriority, TaskStatus
+from infinity.database.task_repository import (
+    TaskCategory,
+    TaskPriority,
+    TaskRecurrence,
+    TaskStatus,
+)
 from infinity.productivity.task_service import TaskService
 
 
@@ -16,13 +21,14 @@ class CreateTaskParams(BaseModel):
     description: str = Field(default="", max_length=2000)
     priority: TaskPriority = "medium"
     category: TaskCategory = "other"
+    recurrence: TaskRecurrence = "none"
     due_at: datetime | None = None
     estimated_minutes: int | None = Field(default=None, ge=1, le=1440)
 
 
 class CreateTaskTool(Tool):
     name = "create_task"
-    description = "Create a new task in the local SQLite task list."
+    description = "Create a one-time or daily recurring task in the local SQLite task list."
     params_model = CreateTaskParams
 
     def __init__(self, service: TaskService) -> None:
@@ -35,18 +41,21 @@ class CreateTaskTool(Tool):
             description=params.description,
             priority=params.priority,
             category=params.category,
+            recurrence=params.recurrence,
             due_at=params.due_at,
             estimated_minutes=params.estimated_minutes,
         )
+        prefix = "Added daily task" if record.recurrence == "daily" else "Added task"
         return ToolResult(
             success=True,
-            message=f"Added task: {record.title}.",
+            message=f"{prefix}: {record.title}.",
             data={"task": record.model_dump(mode="json")},
         )
 
 
 class ListTasksParams(BaseModel):
     status: TaskStatus | None = None
+    recurrence: TaskRecurrence | None = None
     pending_only: bool = False
 
 
@@ -60,7 +69,7 @@ class ListTasksTool(Tool):
 
     def execute(self, params: BaseModel) -> ToolResult:
         assert isinstance(params, ListTasksParams)
-        tasks = self._service.list_tasks(status=params.status)
+        tasks = self._service.list_tasks(status=params.status, recurrence=params.recurrence)
         if params.pending_only and params.status is None:
             tasks = [t for t in tasks if t.status != "done"]
 

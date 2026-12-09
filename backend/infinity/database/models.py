@@ -24,6 +24,7 @@ class TaskModel(Base):
     __table_args__ = (
         Index("ix_tasks_status_deleted", "status", "deleted_at"),
         Index("ix_tasks_updated_at", "updated_at"),
+        Index("ix_tasks_recurrence_deleted", "recurrence", "deleted_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -32,6 +33,8 @@ class TaskModel(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="todo")
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
     category: Mapped[str] = mapped_column(String(32), nullable=False, default="other")
+    recurrence: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    recurrence_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     estimated_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

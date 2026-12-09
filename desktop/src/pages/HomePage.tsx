@@ -5,6 +5,7 @@ import {
   CornerDownLeft,
   Cpu,
   Mic,
+  Repeat,
   Terminal,
   Volume2,
 } from "lucide-react";
@@ -12,6 +13,7 @@ import { type FormEvent, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { PendingConfirmationsBanner } from "@/components/ui/PendingConfirmationsBanner";
 import { useAppStore } from "@/stores/appStore";
 
 const QUICK_COMMANDS = ["What time is it?", "What's today's date?", "Open Notepad", "Help"];
@@ -23,6 +25,7 @@ export function HomePage() {
     apps,
     tasks,
     taskSummary,
+    aiStatus,
     activity,
     commandBusy,
     sendCommand,
@@ -54,6 +57,8 @@ export function HomePage() {
           Run local commands, launch registered Windows apps, and monitor your voice pipeline.
         </p>
       </div>
+
+      <PendingConfirmationsBanner />
 
       {/* Quick command bar */}
       <Card>
@@ -150,7 +155,9 @@ export function HomePage() {
               {apps.length} Registered Apps
             </div>
             <div className="text-xs text-[var(--text-muted)]">
-              Local deterministic router active
+              {aiStatus?.available
+                ? `Local router + Gemini (${aiStatus.model})`
+                : "Local deterministic router active"}
             </div>
           </CardContent>
         </Card>
@@ -266,6 +273,12 @@ export function HomePage() {
                       <span className="font-medium text-[var(--text-primary)]">{task.title}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      {task.recurrence === "daily" && (
+                        <Badge tone="accent">
+                          <Repeat className="h-3 w-3" />
+                          Daily
+                        </Badge>
+                      )}
                       <Badge tone={task.priority === "urgent" ? "error" : "neutral"}>
                         {task.priority}
                       </Badge>

@@ -46,6 +46,8 @@ def export_local_data(settings: Settings, task_repo: TaskRepository) -> LocalDat
         config_data["sync"].pop("service_role_key", None)
         config_data["sync"].pop("access_token", None)
         config_data["sync"].pop("refresh_token", None)
+    if isinstance(config_data.get("ai"), dict):
+        config_data["ai"].pop("api_key", None)
 
     return LocalDataExport(
         exported_at=datetime.now(UTC).isoformat(),
