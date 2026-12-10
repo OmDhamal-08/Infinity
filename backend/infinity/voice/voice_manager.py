@@ -231,6 +231,10 @@ class VoiceManager:
 
         matched, command = extract_wake_command(transcription.text, self._wake_phrases)
         if not matched:
+            check_confirm = getattr(self._assistant, "is_pending_confirmation_reply", None)
+            if callable(check_confirm) and check_confirm(transcription.text):
+                self._execute_command_text(transcription.text)
+                return
             self._set_state(VoiceState.IDLE)
             return
 

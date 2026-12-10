@@ -49,18 +49,33 @@ class OpenUrlParams(BaseModel):
 
 class OpenUrlTool(Tool):
     name = "open_url"
-    description = "Open a validated http/https URL in Chrome or Edge."
+    description = "Open a validated http/https URL or saved website bookmark in Chrome or Edge."
     params_model = OpenUrlParams
 
-    def __init__(self, controller: BrowserController) -> None:
+    def __init__(
+        self,
+        controller: BrowserController,
+        store: AutomationStore | None = None,
+    ) -> None:
         self._controller = controller
+        self._store = store
 
     def execute(self, params: BaseModel) -> ToolResult:
         assert isinstance(params, OpenUrlParams)
+        url = params.url
+        browser = params.browser
+        profile = params.profile_directory
+        if self._store is not None and not url.lower().startswith(("http://", "https://")):
+            bookmark = self._store.resolve_website_bookmark(url)
+            if bookmark is not None:
+                url = bookmark.url
+                browser = bookmark.browser
+                if profile is None:
+                    profile = bookmark.profile_directory
         res = self._controller.open_profile(
-            params.browser,
-            profile_directory=params.profile_directory,
-            urls=[params.url],
+            browser,
+            profile_directory=profile,
+            urls=[url],
         )
         return ToolResult(success=res.success, message=res.message, data=res.model_dump())
 

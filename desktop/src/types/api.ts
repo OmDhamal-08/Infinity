@@ -337,6 +337,17 @@ export interface AISettingsView {
   privacy_notice_acknowledged: boolean;
 }
 
+export interface MonitoringSettingsView {
+  consent_granted: boolean;
+  enabled: boolean;
+  track_window_titles: boolean;
+  idle_threshold_s: number;
+  min_session_s: number;
+  browser_extension_enabled: boolean;
+  browser_extension_id: string;
+  retention_days: number;
+}
+
 export interface SettingsResponse {
   environment: "development" | "production";
   log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR";
@@ -344,6 +355,7 @@ export interface SettingsResponse {
   desktop: DesktopSettingsView;
   sync: SyncSettingsView;
   ai: AISettingsView;
+  monitoring: MonitoringSettingsView;
   restart_required_for_voice: boolean;
 }
 
@@ -368,6 +380,7 @@ export interface SettingsPatchRequest {
   desktop?: Partial<DesktopSettingsView>;
   sync?: Partial<SyncSettingsView>;
   ai?: Partial<AISettingsView>;
+  monitoring?: Partial<MonitoringSettingsView>;
 }
 
 export interface PlannedAction {
@@ -547,4 +560,107 @@ export interface WsEnvelope {
   type: string;
   timestamp?: string;
   data?: Record<string, unknown>;
+}
+
+export type ActivityKind = "app" | "website" | "manual";
+export type ActivityCategory =
+  | "productive"
+  | "learning"
+  | "entertainment"
+  | "neutral"
+  | "break"
+  | "unknown";
+export type RuleKind = "app" | "domain";
+
+export interface MonitoringStatus {
+  consent_granted: boolean;
+  enabled: boolean;
+  active: boolean;
+  paused: boolean;
+  paused_until: string | null;
+  is_idle: boolean;
+  idle_seconds: number;
+  current_app: string | null;
+  current_app_category: ActivityCategory | null;
+  current_domain: string | null;
+  current_domain_category: ActivityCategory | null;
+  extension_connected: boolean;
+  extension_last_seen: string | null;
+  native_host_registered: boolean;
+  track_window_titles: boolean;
+  idle_threshold_s: number;
+}
+
+export interface SubjectDuration {
+  subject: string;
+  identifier: string;
+  category: ActivityCategory;
+  seconds: number;
+}
+
+export interface DailyActivitySummary {
+  date: string;
+  total_active_seconds: number;
+  productive_seconds: number;
+  learning_seconds: number;
+  entertainment_seconds: number;
+  neutral_seconds: number;
+  break_seconds: number;
+  unknown_seconds: number;
+  manual_entries_count: number;
+  top_apps: SubjectDuration[];
+  top_domains: SubjectDuration[];
+}
+
+export interface ActivitySessionRecord {
+  id: string;
+  kind: ActivityKind;
+  subject: string;
+  identifier: string;
+  category: ActivityCategory;
+  browser: string | null;
+  window_title: string | null;
+  notes: string;
+  started_at: string;
+  ended_at: string;
+  duration_seconds: number;
+  created_at: string;
+}
+
+export interface ActivityRuleRecord {
+  id: string;
+  kind: RuleKind;
+  pattern: string;
+  category: ActivityCategory;
+  updated_at: string;
+}
+
+export interface ManualActivityRequest {
+  title: string;
+  category: ActivityCategory;
+  duration_minutes: number;
+  started_at?: string | null;
+  notes?: string;
+}
+
+export interface ActivityRuleUpsertRequest {
+  kind: RuleKind;
+  pattern: string;
+  category: ActivityCategory;
+  reclassify_existing?: boolean;
+}
+
+export interface NativeHostRegistration {
+  host_name: string;
+  registered: boolean;
+  chrome_registered: boolean;
+  edge_registered: boolean;
+  manifest_path: string;
+  launcher_path: string;
+  extension_id: string;
+}
+
+export interface PurgeActivityResponse {
+  deleted_count: number;
+  summary: DailyActivitySummary;
 }

@@ -10,6 +10,7 @@ import sys
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated
 
 import uvicorn
@@ -23,6 +24,11 @@ from infinity.api.events_ws import EventHub
 from infinity.api.runtime import BackendRuntime
 from infinity.api.schemas import (
     ActionResultResponse,
+    ActivityCategory,
+    ActivityKind,
+    ActivityRuleRecord,
+    ActivityRuleUpsertRequest,
+    ActivitySessionRecord,
     AIModelInfo,
     AIStatus,
     AppInfo,
@@ -31,6 +37,7 @@ from infinity.api.schemas import (
     BrowserProfile,
     CommandRequest,
     CommandResponse,
+    DailyActivitySummary,
     DeleteResponse,
     DiscoveredApp,
     FolderBookmark,
@@ -40,15 +47,21 @@ from infinity.api.schemas import (
     GmailShortcutUpsertRequest,
     HealthResponse,
     LocalDataExport,
+    ManualActivityRequest,
     MicTestRequest,
     MicTestResponse,
     ModelDownloadResponse,
     ModelsStatusResponse,
+    MonitoringPauseRequest,
+    MonitoringStatus,
+    NativeHostRegistration,
     OpenBrowserProfileRequest,
     PendingConfirmation,
     PlacementTemplateRequest,
+    PurgeActivityResponse,
     PurgeDataRequest,
     PurgeDataResponse,
+    RegisterExtensionRequest,
     SettingsPatchRequest,
     SettingsResponse,
     ShortcutsResponse,
@@ -630,6 +643,166 @@ def create_app(
     async def post_reject_ai_confirmation(confirmation_id: str) -> CommandResponse:
         return await asyncio.to_thread(runtime.reject_ai_confirmation, confirmation_id)
 
+    @app.get(
+        "/api/v1/monitoring/status",
+        response_model=MonitoringStatus,
+        dependencies=[auth_dep],
+    )
+    async def get_monitoring_status() -> MonitoringStatus:
+        return runtime.monitoring_status()
+
+    @app.post(
+        "/api/v1/monitoring/consent",
+        response_model=MonitoringStatus,
+        dependencies=[auth_dep],
+    )
+    async def post_monitoring_consent() -> MonitoringStatus:
+        return await asyncio.to_thread(runtime.grant_monitoring_consent)
+
+    @app.post(
+        "/api/v1/monitoring/pause",
+        response_model=MonitoringStatus,
+        dependencies=[auth_dep],
+    )
+    async def post_monitoring_pause(
+        req: MonitoringPauseRequest | None = None,
+    ) -> MonitoringStatus:
+        minutes = req.minutes if req is not None else None
+        return await asyncio.to_thread(runtime.pause_monitoring, minutes=minutes)
+
+    @app.post(
+        "/api/v1/monitoring/resume",
+        response_model=MonitoringStatus,
+        dependencies=[auth_dep],
+    )
+    async def post_monitoring_resume() -> MonitoringStatus:
+        return await asyncio.to_thread(runtime.resume_monitoring)
+
+    @app.get(
+        "/api/v1/monitoring/summary",
+        response_model=DailyActivitySummary,
+        dependencies=[auth_dep],
+    )
+    async def get_monitoring_summary(
+        target_date: Annotated[date | None, Query(alias="date")] = None,
+    ) -> DailyActivitySummary:
+        return await asyncio.to_thread(runtime.activity_summary, target_date)
+
+    @app.get(
+        "/api/v1/monitoring/sessions",
+        response_model=list[ActivitySessionRecord],
+        dependencies=[auth_dep],
+    )
+    async def get_monitoring_sessions(
+        target_date: Annotated[date | None, Query(alias="date")] = None,
+        kind: ActivityKind | None = None,
+        category: ActivityCategory | None = None,
+        limit: Annotated[int, Query(ge=1, le=5000)] = 500,
+    ) -> list[ActivitySessionRecord]:
+        return await asyncio.to_thread(
+            runtime.list_activity_sessions,
+            target_date=target_date,
+            kind=kind,
+            category=category,
+            limit=limit,
+        )
+
+    @app.post(
+        "/api/v1/monitoring/manual",
+        response_model=ActivitySessionRecord,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[auth_dep],
+    )
+    async def post_manual_activity(req: ManualActivityRequest) -> ActivitySessionRecord:
+        try:
+            return await asyncio.to_thread(runtime.log_manual_activity, req)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.delete(
+        "/api/v1/monitoring/sessions/{session_id}",
+        response_model=DeleteResponse,
+        dependencies=[auth_dep],
+    )
+    async def delete_monitoring_session(session_id: str) -> DeleteResponse:
+        res = await asyncio.to_thread(runtime.delete_activity_session, session_id)
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.get(
+        "/api/v1/monitoring/rules",
+        response_model=list[ActivityRuleRecord],
+        dependencies=[auth_dep],
+    )
+    async def get_monitoring_rules() -> list[ActivityRuleRecord]:
+        return await asyncio.to_thread(runtime.list_activity_rules)
+
+    @app.post(
+        "/api/v1/monitoring/rules",
+        response_model=ActivityRuleRecord,
+        dependencies=[auth_dep],
+    )
+    async def post_monitoring_rule(req: ActivityRuleUpsertRequest) -> ActivityRuleRecord:
+        try:
+            return await asyncio.to_thread(runtime.upsert_activity_rule, req)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.delete(
+        "/api/v1/monitoring/rules/{rule_id}",
+        response_model=DeleteResponse,
+        dependencies=[auth_dep],
+    )
+    async def delete_monitoring_rule(rule_id: str) -> DeleteResponse:
+        res = await asyncio.to_thread(runtime.delete_activity_rule, rule_id)
+        if not res.deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.message)
+        return res
+
+    @app.get(
+        "/api/v1/monitoring/extension",
+        response_model=NativeHostRegistration,
+        dependencies=[auth_dep],
+    )
+    async def get_monitoring_extension() -> NativeHostRegistration:
+        return await asyncio.to_thread(runtime.extension_registration_status)
+
+    @app.post(
+        "/api/v1/monitoring/extension/register",
+        response_model=NativeHostRegistration,
+        dependencies=[auth_dep],
+    )
+    async def post_register_monitoring_extension(
+        req: RegisterExtensionRequest,
+    ) -> NativeHostRegistration:
+        try:
+            return await asyncio.to_thread(runtime.register_browser_extension, req)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.post(
+        "/api/v1/monitoring/purge",
+        response_model=PurgeActivityResponse,
+        dependencies=[auth_dep],
+    )
+    async def post_purge_monitoring(req: PurgeDataRequest) -> PurgeActivityResponse:
+        if not req.confirm:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Confirmation is required before clearing activity history.",
+            )
+        return await asyncio.to_thread(runtime.purge_activity)
+
     @app.websocket("/api/v1/events")
     async def ws_events(websocket: WebSocket) -> None:
         await hub.handle_connection(websocket, runtime.snapshot)
@@ -660,7 +833,11 @@ def run_server(
         if server_ref:
             server_ref[0].should_exit = True
 
-    runtime = BackendRuntime(settings, on_shutdown_requested=_trigger_exit)
+    runtime = BackendRuntime(
+        settings,
+        enable_os_monitors=True,
+        on_shutdown_requested=_trigger_exit,
+    )
     app = create_app(
         runtime,
         token,

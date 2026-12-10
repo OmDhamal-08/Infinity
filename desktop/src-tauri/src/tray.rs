@@ -27,13 +27,27 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show_hide", "Show / Hide Infinity", true, None::<&str>)?;
     let toggle_voice =
         MenuItem::with_id(app, "toggle_voice", "Pause / Resume Voice", true, None::<&str>)?;
+    let toggle_monitoring = MenuItem::with_id(
+        app,
+        "toggle_monitoring",
+        "Pause / Resume Monitoring",
+        true,
+        None::<&str>,
+    )?;
     let ptt_item = MenuItem::with_id(app, "ptt", "Push-to-Talk", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Infinity", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
-        &[&show_item, &toggle_voice, &ptt_item, &separator, &quit_item],
+        &[
+            &show_item,
+            &toggle_voice,
+            &toggle_monitoring,
+            &ptt_item,
+            &separator,
+            &quit_item,
+        ],
     )?;
 
     let mut builder = TrayIconBuilder::with_id("infinity-tray")
@@ -57,6 +71,30 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                         "standby" | "stopped" | "error" => "/api/v1/voice/start",
                         "paused" => "/api/v1/voice/resume",
                         _ => "/api/v1/voice/pause",
+                    };
+                    let _ = state.sidecar.post_action(endpoint);
+                });
+            }
+            "toggle_monitoring" => {
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let state = handle.state::<AppState>();
+                    let status = state.sidecar.get_json("/api/v1/monitoring/status").ok();
+                    let consent_granted = status
+                        .as_ref()
+                        .and_then(|v| v.get("consent_granted").and_then(|b| b.as_bool()))
+                        .unwrap_or(false);
+                    if !consent_granted {
+                        return;
+                    }
+                    let paused = status
+                        .as_ref()
+                        .and_then(|v| v.get("paused").and_then(|b| b.as_bool()))
+                        .unwrap_or(false);
+                    let endpoint = if paused {
+                        "/api/v1/monitoring/resume"
+                    } else {
+                        "/api/v1/monitoring/pause"
                     };
                     let _ = state.sidecar.post_action(endpoint);
                 });

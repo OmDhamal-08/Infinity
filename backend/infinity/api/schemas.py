@@ -24,6 +24,18 @@ from infinity.database.task_repository import (
     TaskRecurrence,
     TaskStatus,
 )
+from infinity.monitoring.activity_service import (
+    DailyActivitySummary,
+    MonitoringStatus,
+)
+from infinity.monitoring.native_installer import NativeHostRegistration
+from infinity.monitoring.repository import (
+    ActivityCategory,
+    ActivityKind,
+    ActivityRuleRecord,
+    ActivitySessionRecord,
+    RuleKind,
+)
 from infinity.productivity.task_service import TaskSummary
 from infinity.sync.sync_service import SyncStatus
 
@@ -239,6 +251,36 @@ class GeminiKeyRequest(BaseModel):
     label: str = Field(default="", max_length=60)
 
 
+class MonitoringPauseRequest(BaseModel):
+    minutes: int | None = Field(default=None, ge=1, le=720)
+
+
+class ManualActivityRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    category: ActivityCategory = "neutral"
+    duration_minutes: int = Field(ge=1, le=1440)
+    started_at: datetime | None = None
+    notes: str = Field(default="", max_length=1000)
+
+
+class ActivityRuleUpsertRequest(BaseModel):
+    kind: RuleKind
+    pattern: str = Field(min_length=1, max_length=240)
+    category: ActivityCategory
+    reclassify_existing: bool = True
+
+
+class RegisterExtensionRequest(BaseModel):
+    extension_id: str = Field(min_length=32, max_length=64)
+    register_chrome: bool = True
+    register_edge: bool = True
+
+
+class PurgeActivityResponse(BaseModel):
+    deleted_count: int
+    summary: DailyActivitySummary
+
+
 __all__ = [
     "AIKeyView",
     "AIModelInfo",
@@ -246,13 +288,19 @@ __all__ = [
     "AISettingsView",
     "AIStatus",
     "ActionResultResponse",
+    "ActivityCategory",
     "ActivityItem",
+    "ActivityKind",
+    "ActivityRuleRecord",
+    "ActivityRuleUpsertRequest",
+    "ActivitySessionRecord",
     "AppInfo",
     "AppUpsertRequest",
     "AudioDeviceInfo",
     "BrowserProfile",
     "CommandRequest",
     "CommandResponse",
+    "DailyActivitySummary",
     "DeleteResponse",
     "DesktopSettingsPatch",
     "DesktopSettingsView",
@@ -264,15 +312,24 @@ __all__ = [
     "GmailShortcutUpsertRequest",
     "HealthResponse",
     "LocalDataExport",
+    "ManualActivityRequest",
     "MicTestRequest",
     "MicTestResponse",
     "ModelDownloadResponse",
     "ModelsStatusResponse",
+    "MonitoringPauseRequest",
+    "MonitoringSettingsPatch",
+    "MonitoringSettingsView",
+    "MonitoringStatus",
+    "NativeHostRegistration",
     "OpenBrowserProfileRequest",
     "PendingConfirmation",
     "PlacementTemplateRequest",
+    "PurgeActivityResponse",
     "PurgeDataRequest",
     "PurgeDataResponse",
+    "RegisterExtensionRequest",
+    "RuleKind",
     "SettingsPatchRequest",
     "SettingsResponse",
     "ShortcutsResponse",
@@ -392,6 +449,17 @@ class AISettingsView(BaseModel):
     privacy_notice_acknowledged: bool
 
 
+class MonitoringSettingsView(BaseModel):
+    consent_granted: bool
+    enabled: bool
+    track_window_titles: bool
+    idle_threshold_s: int
+    min_session_s: int
+    browser_extension_enabled: bool
+    browser_extension_id: str
+    retention_days: int
+
+
 class SettingsResponse(BaseModel):
     environment: Literal["development", "production"]
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -399,6 +467,7 @@ class SettingsResponse(BaseModel):
     desktop: DesktopSettingsView
     sync: SyncSettingsView
     ai: AISettingsView
+    monitoring: MonitoringSettingsView
     restart_required_for_voice: bool = False
 
 
@@ -438,9 +507,20 @@ class AISettingsPatch(BaseModel):
     model: str | None = Field(default=None, min_length=3, max_length=100)
     confirmation_mode: Literal["destructive", "all"] | None = None
     max_plan_steps: int | None = Field(default=None, ge=1, le=12)
-    timeout_s: float | None = Field(default=None, ge=5.0, le=90.0)
+    timeout_s: float | None = Field(default=None, ge=5.0, le=120.0)
     temperature: float | None = Field(default=None, ge=0.0, le=1.0)
     privacy_notice_acknowledged: bool | None = None
+
+
+class MonitoringSettingsPatch(BaseModel):
+    consent_granted: bool | None = None
+    enabled: bool | None = None
+    track_window_titles: bool | None = None
+    idle_threshold_s: int | None = Field(default=None, ge=30, le=3600)
+    min_session_s: int | None = Field(default=None, ge=0, le=30)
+    browser_extension_enabled: bool | None = None
+    browser_extension_id: str | None = Field(default=None, max_length=64)
+    retention_days: int | None = Field(default=None, ge=7, le=3650)
 
 
 class SettingsPatchRequest(BaseModel):
@@ -449,6 +529,7 @@ class SettingsPatchRequest(BaseModel):
     desktop: DesktopSettingsPatch | None = None
     sync: SyncSettingsPatch | None = None
     ai: AISettingsPatch | None = None
+    monitoring: MonitoringSettingsPatch | None = None
 
 
 class ShutdownResponse(BaseModel):

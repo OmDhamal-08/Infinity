@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Infinity Activity Bridge</title>
+    <style>
+      body {
+        width: 280px;
+        margin: 0;
+        padding: 14px;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: #1b1d22;
+        color: #eceef2;
+        font-size: 12px;
+      }
+      h1 {
+        margin: 0 0 8px 0;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        padding: 5px 0;
+        border-bottom: 1px solid #2d313b;
+      }
+      .label {
+        color: #9aa1b0;
+      }
+      .value {
+        font-weight: 500;
+      }
+      .ok {
+        color: #4e9a6f;
+      }
+      .warn {
+        color: #c8943e;
+      }
+      .note {
+        margin-top: 10px;
+        color: #737b8b;
+        line-height: 1.4;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Infinity Activity Bridge</h1>
+    <div class="row">
+      <span class="label">Desktop App</span>
+      <span id="conn" class="value">Checking...</span>
+    </div>
+    <div class="row">
+      <span class="label">Monitoring</span>
+      <span id="mon" class="value">-</span>
+    </div>
+    <div class="row">
+      <span class="label">Active Domain</span>
+      <span id="dom" class="value">None</span>
+    </div>
+    <div id="err" class="note"></div>
+    <div class="note">
+      Sends only the active site hostname over local Native Messaging. Incognito tabs, paths, and
+      page contents are never read.
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

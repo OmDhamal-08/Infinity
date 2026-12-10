@@ -36,6 +36,7 @@ export function SettingsPage() {
     triggerSyncNow,
     exportLocalBundle,
     purgeAllLocalTasks,
+    purgeActivityHistory,
     refreshAiModels,
     saveAiKey,
     activateAiKey,
@@ -55,6 +56,7 @@ export function SettingsPage() {
   const [syncEmail, setSyncEmail] = useState("");
   const [syncPassword, setSyncPassword] = useState("");
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [confirmPurgeActivity, setConfirmPurgeActivity] = useState(false);
 
   useEffect(() => {
     if (!settings) return;
@@ -63,6 +65,12 @@ export function SettingsPage() {
     setSyncInterval(String(settings.sync.auto_sync_interval_s));
     setCustomModelId(settings.ai.model);
   }, [settings]);
+
+  useEffect(() => {
+    if (tab === "ai" && aiStatus?.api_key_configured && aiModels.length === 0 && !aiModelsBusy) {
+      void refreshAiModels();
+    }
+  }, [tab, aiStatus?.api_key_configured, aiModels.length, aiModelsBusy, refreshAiModels]);
 
   if (!settings) {
     return (
@@ -774,6 +782,58 @@ export function SettingsPage() {
 
           <Card>
             <CardHeader>
+              <CardTitle>Activity Monitoring Preferences</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Idle threshold (minutes)
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Stop counting active app/website time after inactivity via GetLastInputInfo.
+                  </div>
+                </div>
+                <select
+                  value={Math.round(settings.monitoring.idle_threshold_s / 60)}
+                  onChange={(e) =>
+                    void saveSettings({
+                      monitoring: { idle_threshold_s: Number(e.target.value) * 60 },
+                    })
+                  }
+                  aria-label="Idle threshold minutes"
+                  className="h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)]"
+                >
+                  <option value={1}>1 min</option>
+                  <option value={3}>3 min</option>
+                  <option value={5}>5 min</option>
+                  <option value={10}>10 min</option>
+                  <option value={15}>15 min</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Record local window titles
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Off by default for privacy. Stores only local app titles in SQLite when enabled.
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.monitoring.track_window_titles}
+                  onChange={(checked) =>
+                    void saveSettings({ monitoring: { track_window_titles: checked } })
+                  }
+                  label="Record local window titles"
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
               <CardTitle>Windows Notifications & Interactive Nudge Verification</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1002,6 +1062,37 @@ export function SettingsPage() {
                       variant="secondary"
                       size="sm"
                       onClick={() => setConfirmPurge(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+
+                {!confirmPurgeActivity ? (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setConfirmPurgeActivity(true)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear Activity History
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setConfirmPurgeActivity(false);
+                        void purgeActivityHistory();
+                      }}
+                    >
+                      Confirm Clear Activity
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setConfirmPurgeActivity(false)}
                     >
                       Cancel
                     </Button>

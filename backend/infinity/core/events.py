@@ -28,6 +28,8 @@ SYNC_STATUS_CHANGED = "sync.status_changed"
 AI_CONFIRMATION_REQUIRED = "ai.confirmation_required"
 AI_CONFIRMATION_RESOLVED = "ai.confirmation_resolved"
 AI_PLAN_COMPLETED = "ai.plan_completed"
+MONITORING_STATUS_CHANGED = "monitoring.status_changed"
+MONITORING_ACTIVITY_UPDATED = "monitoring.activity_updated"
 
 
 class EventBus:

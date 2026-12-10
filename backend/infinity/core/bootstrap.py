@@ -34,6 +34,12 @@ from infinity.core.tools.browser_tools import (
     OpenUrlTool,
 )
 from infinity.core.tools.file_tools import CreateFolderTool, OpenFileTool, OpenFolderTool
+from infinity.core.tools.monitoring_tools import (
+    GetActivitySummaryTool,
+    LogManualActivityTool,
+    PauseMonitoringTool,
+    ResumeMonitoringTool,
+)
 from infinity.core.tools.system_tools import GetDateTool, GetTimeTool
 from infinity.core.tools.task_tools import (
     CompleteTaskTool,
@@ -44,6 +50,10 @@ from infinity.core.tools.task_tools import (
 from infinity.core.tools.workflow_tools import RunWorkflowTool
 from infinity.database.engine import DatabaseManager
 from infinity.database.task_repository import TaskRepository
+from infinity.monitoring.activity_service import ActivityService
+from infinity.monitoring.classifier import ActivityClassifier
+from infinity.monitoring.native_installer import get_registration_status
+from infinity.monitoring.repository import ActivityRepository
 from infinity.productivity.task_service import TaskService
 from infinity.sync.credentials import SecretStore
 from infinity.sync.sync_service import ClientFactory, SyncService
@@ -67,6 +77,9 @@ class CoreComponents:
     db: DatabaseManager
     task_repo: TaskRepository
     task_service: TaskService
+    activity_repo: ActivityRepository
+    activity_classifier: ActivityClassifier
+    activity_service: ActivityService
     sync_service: SyncService
     app_store: AppStore
     app_controller: AppController
@@ -118,6 +131,16 @@ def build_core_components(
     automation_store = AutomationStore(settings.resolved_automation_file)
     workflow_store = WorkflowStore(settings.resolved_workflows_file)
 
+    activity_repo = ActivityRepository(db)
+    activity_classifier = ActivityClassifier(app_store, activity_repo)
+    activity_service = ActivityService(
+        settings.monitoring,
+        activity_repo,
+        activity_classifier,
+        bus,
+        native_host_checker=lambda: get_registration_status().registered,
+    )
+
     apps_ctrl = app_controller if app_controller is not None else AppController()
     browser_ctrl = browser_controller if browser_controller is not None else BrowserController()
     file_ctrl = file_controller if file_controller is not None else FileController()
@@ -129,7 +152,7 @@ def build_core_components(
     tool_registry.register(GetDateTool())
     tool_registry.register(OpenApplicationTool(app_store, apps_ctrl))
     tool_registry.register(OpenBrowserProfileTool(browser_ctrl))
-    tool_registry.register(OpenUrlTool(browser_ctrl))
+    tool_registry.register(OpenUrlTool(browser_ctrl, automation_store))
     tool_registry.register(
         OpenGmailTool(browser_ctrl, automation_store, profile_discoverer=profile_discoverer)
     )
@@ -141,6 +164,10 @@ def build_core_components(
     tool_registry.register(ListTasksTool(task_service))
     tool_registry.register(CompleteTaskTool(task_service))
     tool_registry.register(DeleteTaskTool(task_service))
+    tool_registry.register(LogManualActivityTool(activity_service))
+    tool_registry.register(GetActivitySummaryTool(activity_service))
+    tool_registry.register(PauseMonitoringTool(activity_service))
+    tool_registry.register(ResumeMonitoringTool(activity_service))
 
     resolver = TargetResolver(
         app_store=app_store,
@@ -158,6 +185,7 @@ def build_core_components(
         automation_store=automation_store,
         workflow_store=workflow_store,
         task_service=task_service,
+        activity_service=activity_service,
         profile_discoverer=profile_discoverer,
     )
     agent = AgentOrchestrator(
@@ -177,6 +205,9 @@ def build_core_components(
         db=db,
         task_repo=task_repo,
         task_service=task_service,
+        activity_repo=activity_repo,
+        activity_classifier=activity_classifier,
+        activity_service=activity_service,
         sync_service=sync_service,
         app_store=app_store,
         app_controller=apps_ctrl,

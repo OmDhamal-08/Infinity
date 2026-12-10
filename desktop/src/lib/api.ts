@@ -1,5 +1,10 @@
 import type {
   ActionResultResponse,
+  ActivityCategory,
+  ActivityKind,
+  ActivityRuleRecord,
+  ActivityRuleUpsertRequest,
+  ActivitySessionRecord,
   AIModelInfo,
   AIStatus,
   AppInfo,
@@ -8,18 +13,25 @@ import type {
   BackendConnection,
   BrowserProfile,
   CommandResponse,
+  DailyActivitySummary,
   DeleteResponse,
   DiscoveredApp,
   FolderBookmark,
   FolderBookmarkUpsertRequest,
   GmailShortcut,
   GmailShortcutUpsertRequest,
+  LocalDataExport,
+  ManualActivityRequest,
   MicTestResponse,
   ModelDownloadResponse,
   ModelsStatusResponse,
+  MonitoringStatus,
+  NativeHostRegistration,
   OpenBrowserProfileRequest,
   PendingConfirmation,
   PlacementTemplateRequest,
+  PurgeActivityResponse,
+  PurgeDataResponse,
   SettingsPatchRequest,
   SettingsResponse,
   ShortcutsResponse,
@@ -32,8 +44,6 @@ import type {
   TaskStatus,
   TasksResponse,
   TaskUpdateRequest,
-  LocalDataExport,
-  PurgeDataResponse,
   VoiceActionResponse,
   VoiceStateResponse,
   WebsiteBookmark,
@@ -410,5 +420,100 @@ export class InfinityApiClient {
       `/api/v1/ai/confirmations/${encodeURIComponent(confirmationId)}/reject`,
       { method: "POST" },
     );
+  }
+
+  getMonitoringStatus(): Promise<MonitoringStatus> {
+    return this.request<MonitoringStatus>("/api/v1/monitoring/status");
+  }
+
+  grantMonitoringConsent(): Promise<MonitoringStatus> {
+    return this.request<MonitoringStatus>("/api/v1/monitoring/consent", { method: "POST" });
+  }
+
+  pauseMonitoring(minutes?: number | null): Promise<MonitoringStatus> {
+    return this.request<MonitoringStatus>("/api/v1/monitoring/pause", {
+      method: "POST",
+      body: JSON.stringify({ minutes: minutes ?? null }),
+    });
+  }
+
+  resumeMonitoring(): Promise<MonitoringStatus> {
+    return this.request<MonitoringStatus>("/api/v1/monitoring/resume", { method: "POST" });
+  }
+
+  getActivitySummary(targetDate?: string): Promise<DailyActivitySummary> {
+    const query = targetDate ? `?date=${encodeURIComponent(targetDate)}` : "";
+    return this.request<DailyActivitySummary>(`/api/v1/monitoring/summary${query}`);
+  }
+
+  getActivitySessions(filters?: {
+    date?: string;
+    kind?: ActivityKind;
+    category?: ActivityCategory;
+    limit?: number;
+  }): Promise<ActivitySessionRecord[]> {
+    const params = new URLSearchParams();
+    if (filters?.date) params.set("date", filters.date);
+    if (filters?.kind) params.set("kind", filters.kind);
+    if (filters?.category) params.set("category", filters.category);
+    if (filters?.limit) params.set("limit", String(filters.limit));
+    const query = params.toString();
+    return this.request<ActivitySessionRecord[]>(
+      `/api/v1/monitoring/sessions${query ? `?${query}` : ""}`,
+    );
+  }
+
+  logManualActivity(req: ManualActivityRequest): Promise<ActivitySessionRecord> {
+    return this.request<ActivitySessionRecord>("/api/v1/monitoring/manual", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteActivitySession(sessionId: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(
+      `/api/v1/monitoring/sessions/${encodeURIComponent(sessionId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  getActivityRules(): Promise<ActivityRuleRecord[]> {
+    return this.request<ActivityRuleRecord[]>("/api/v1/monitoring/rules");
+  }
+
+  upsertActivityRule(req: ActivityRuleUpsertRequest): Promise<ActivityRuleRecord> {
+    return this.request<ActivityRuleRecord>("/api/v1/monitoring/rules", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  deleteActivityRule(ruleId: string): Promise<DeleteResponse> {
+    return this.request<DeleteResponse>(
+      `/api/v1/monitoring/rules/${encodeURIComponent(ruleId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  getExtensionRegistration(): Promise<NativeHostRegistration> {
+    return this.request<NativeHostRegistration>("/api/v1/monitoring/extension");
+  }
+
+  registerExtension(req: {
+    extension_id: string;
+    register_chrome?: boolean;
+    register_edge?: boolean;
+  }): Promise<NativeHostRegistration> {
+    return this.request<NativeHostRegistration>("/api/v1/monitoring/extension/register", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  purgeActivityHistory(): Promise<PurgeActivityResponse> {
+    return this.request<PurgeActivityResponse>("/api/v1/monitoring/purge", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
   }
 }

@@ -9,6 +9,7 @@ from infinity.automation.app_store import AppStore
 from infinity.automation.automation_store import AutomationStore
 from infinity.automation.browser_controller import BrowserProfile, discover_browser_profiles
 from infinity.automation.workflow_engine import WorkflowStore
+from infinity.monitoring.activity_service import ActivityService
 from infinity.productivity.task_service import TaskService
 
 _MAX_CONTEXT_ITEMS = 20
@@ -24,6 +25,7 @@ class ContextBuilder:
         automation_store: AutomationStore,
         workflow_store: WorkflowStore,
         task_service: TaskService,
+        activity_service: ActivityService | None = None,
         profile_discoverer: Callable[[], list[BrowserProfile]] = discover_browser_profiles,
         now: Callable[[], datetime] = datetime.now,
     ) -> None:
@@ -31,6 +33,7 @@ class ContextBuilder:
         self._automation_store = automation_store
         self._workflow_store = workflow_store
         self._task_service = task_service
+        self._activity_service = activity_service
         self._profile_discoverer = profile_discoverer
         self._now = now
 
@@ -42,11 +45,17 @@ class ContextBuilder:
             ", ".join(wf.name for wf in self._workflow_store.list_workflows()[:20]) or "none"
         )
         websites = (
-            ", ".join(bm.name for bm in self._automation_store.list_website_bookmarks()[:20])
+            ", ".join(
+                f"{bm.name} ({bm.url})"
+                for bm in self._automation_store.list_website_bookmarks()[:20]
+            )
             or "none"
         )
         folders = (
-            ", ".join(bm.name for bm in self._automation_store.list_folder_bookmarks()[:20])
+            ", ".join(
+                f"{bm.name} ({bm.path})"
+                for bm in self._automation_store.list_folder_bookmarks()[:20]
+            )
             or "none"
         )
         gmail_shortcuts = (
@@ -79,6 +88,18 @@ class ContextBuilder:
         else:
             tasks_block = "- none"
 
+        activity_line = ""
+        if self._activity_service is not None:
+            mon_status = self._activity_service.status()
+            summary = self._activity_service.daily_summary(current.date())
+            activity_line = (
+                f"\nActivity summary today (minutes, monitoring_active={mon_status.active}): "
+                f"productive={round(summary.productive_seconds / 60)}, "
+                f"learning={round(summary.learning_seconds / 60)}, "
+                f"entertainment={round(summary.entertainment_seconds / 60)}, "
+                f"total={round(summary.total_active_seconds / 60)}"
+            )
+
         return (
             "You are Infinity, a local-first Windows desktop assistant.\n"
             f"Current local date and time: {current.strftime('%A, %Y-%m-%d %H:%M')}.\n\n"
@@ -93,5 +114,5 @@ class ContextBuilder:
             f"Folder bookmarks: {folders}\n"
             f"Gmail shortcuts: {gmail_shortcuts}\n"
             f"Browser profiles: {profiles}\n"
-            f"Pending tasks:\n{tasks_block}"
+            f"Pending tasks:\n{tasks_block}{activity_line}"
         )

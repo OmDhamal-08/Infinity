@@ -18,24 +18,36 @@ from infinity.ai.gemini_client import GeminiProvider
 from infinity.ai.schemas import AIModelInfo, AIStatus, PendingConfirmation
 from infinity.api.schemas import (
     ActionResultResponse,
+    ActivityCategory,
     ActivityItem,
+    ActivityKind,
+    ActivityRuleRecord,
+    ActivityRuleUpsertRequest,
+    ActivitySessionRecord,
     AISettingsView,
     AppInfo,
     AppUpsertRequest,
     AudioDeviceInfo,
     CommandResponse,
+    DailyActivitySummary,
     DeleteResponse,
     DesktopSettingsView,
     FolderBookmarkUpsertRequest,
     GmailShortcutUpsertRequest,
     HealthResponse,
     LocalDataExport,
+    ManualActivityRequest,
     MicTestResponse,
     ModelDownloadResponse,
     ModelsStatusResponse,
+    MonitoringSettingsView,
+    MonitoringStatus,
+    NativeHostRegistration,
     OpenBrowserProfileRequest,
     PlacementTemplateRequest,
+    PurgeActivityResponse,
     PurgeDataResponse,
+    RegisterExtensionRequest,
     SettingsPatchRequest,
     SettingsResponse,
     ShortcutsResponse,
@@ -76,13 +88,19 @@ from infinity.core.events import (
     VOICE_TRANSCRIPTION,
     EventBus,
 )
-from infinity.database.data_transfer import export_local_data, purge_local_tasks
+from infinity.database.data_transfer import (
+    export_local_data,
+    purge_local_tasks,
+)
 from infinity.database.task_repository import (
     TaskCategory,
     TaskPriority,
     TaskRecurrence,
     TaskStatus,
 )
+from infinity.monitoring.native_installer import get_registration_status, register_native_host
+from infinity.monitoring.pipe_server import NamedPipeServer
+from infinity.monitoring.windows_monitor import MonitorLifecycle, WindowsMonitor
 from infinity.sync.credentials import SecretStore
 from infinity.sync.supabase_client import validate_supabase_url
 from infinity.sync.sync_service import ClientFactory
@@ -246,6 +264,9 @@ class BackendRuntime:
         sync_client_factory: ClientFactory | None = None,
         ai_secret_store: SecretStore | None = None,
         gemini_provider: GeminiProvider | None = None,
+        windows_monitor: MonitorLifecycle | None = None,
+        pipe_server: MonitorLifecycle | None = None,
+        enable_os_monitors: bool = False,
         on_shutdown_requested: Callable[[], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -269,6 +290,8 @@ class BackendRuntime:
         self._db = components.db
         self._task_repo = components.task_repo
         self._task_service = components.task_service
+        self._activity_repo = components.activity_repo
+        self._activity_service = components.activity_service
         self._sync_service = components.sync_service
         self._app_store = components.app_store
         self._automation_store = components.automation_store
@@ -300,6 +323,9 @@ class BackendRuntime:
         self._last_voice_transcript: str | None = None
         self._rollover_stop = threading.Event()
         self._rollover_thread: threading.Thread | None = None
+        self._enable_os_monitors = enable_os_monitors
+        self._windows_monitor: MonitorLifecycle | None = windows_monitor
+        self._pipe_server: MonitorLifecycle | None = pipe_server
 
         self._events.subscribe(VOICE_STATE_CHANGED, self._on_voice_state_event)
 
@@ -315,11 +341,38 @@ class BackendRuntime:
     def start_background_tasks(self) -> None:
         """Start optional background services configured for desktop launch."""
         self._task_service.rollover_daily_tasks()
+        self._activity_service.prune_expired()
         self._start_daily_rollover_loop()
         self._sync_service.start_scheduler()
+        self._sync_monitors_lifecycle()
         if self.settings.desktop.auto_start_voice:
             logger.info("Auto-starting voice pipeline per desktop settings.")
             self.start_voice()
+
+    def _sync_monitors_lifecycle(self) -> None:
+        settings = self.settings
+        if (
+            not self._enable_os_monitors
+            and self._windows_monitor is None
+            and self._pipe_server is None
+        ):
+            return
+        if self._enable_os_monitors:
+            if self._pipe_server is None:
+                self._pipe_server = NamedPipeServer(self._activity_service.on_browser_event)
+            if self._windows_monitor is None:
+                self._windows_monitor = WindowsMonitor(
+                    self._activity_service,
+                    idle_threshold_s_fn=lambda: self.settings.monitoring.idle_threshold_s,
+                    track_titles_fn=lambda: self.settings.monitoring.track_window_titles,
+                )
+        if self._pipe_server is not None:
+            self._pipe_server.start()
+        if self._windows_monitor is not None:
+            if settings.monitoring.consent_granted:
+                self._windows_monitor.start()
+            else:
+                self._windows_monitor.stop()
 
     def _start_daily_rollover_loop(self) -> None:
         with self._lock:
@@ -503,6 +556,7 @@ class BackendRuntime:
             "tasks_summary": self._task_service.summary().model_dump(),
             "sync_status": self._sync_service.status().model_dump(),
             "ai_status": self.ai_status().model_dump(),
+            "monitoring_status": self._activity_service.status().model_dump(mode="json"),
             "recent_activity": [item.model_dump() for item in list(self._activity)[:20]],
         }
 
@@ -969,6 +1023,16 @@ class BackendRuntime:
                 temperature=settings.ai.temperature,
                 privacy_notice_acknowledged=settings.ai.privacy_notice_acknowledged,
             ),
+            monitoring=MonitoringSettingsView(
+                consent_granted=settings.monitoring.consent_granted,
+                enabled=settings.monitoring.enabled,
+                track_window_titles=settings.monitoring.track_window_titles,
+                idle_threshold_s=settings.monitoring.idle_threshold_s,
+                min_session_s=settings.monitoring.min_session_s,
+                browser_extension_enabled=settings.monitoring.browser_extension_enabled,
+                browser_extension_id=settings.monitoring.browser_extension_id,
+                retention_days=settings.monitoring.retention_days,
+            ),
             restart_required_for_voice=restart_required_for_voice,
         )
 
@@ -994,6 +1058,8 @@ class BackendRuntime:
 
         self._sync_service.update_settings(updated_settings)
         self._agent.update_settings(updated_settings.ai)
+        self._activity_service.update_settings(updated_settings.monitoring)
+        self._sync_monitors_lifecycle()
         response = self.settings_view(restart_required_for_voice=voice_changed and voice_active)
         self._events.publish(SETTINGS_UPDATED, response.model_dump())
         return response
@@ -1160,12 +1226,128 @@ class BackendRuntime:
             data=result.data,
         )
 
+    def monitoring_status(self) -> MonitoringStatus:
+        return self._activity_service.status()
+
+    def grant_monitoring_consent(self) -> MonitoringStatus:
+        updated = update_config_file({"monitoring": {"consent_granted": True, "enabled": True}})
+        with self._lock:
+            self._settings = updated
+        self._activity_service.update_settings(updated.monitoring)
+        self._sync_monitors_lifecycle()
+        self._events.publish(
+            SETTINGS_UPDATED,
+            self.settings_view().model_dump(),
+        )
+        return self._activity_service.status()
+
+    def pause_monitoring(self, *, minutes: int | None = None) -> MonitoringStatus:
+        if minutes is None:
+            updated = update_config_file({"monitoring": {"enabled": False}})
+            with self._lock:
+                self._settings = updated
+            self._activity_service.update_settings(updated.monitoring)
+        return self._activity_service.pause(minutes=minutes)
+
+    def resume_monitoring(self) -> MonitoringStatus:
+        updated = update_config_file({"monitoring": {"enabled": True}})
+        with self._lock:
+            self._settings = updated
+        self._activity_service.update_settings(updated.monitoring)
+        self._sync_monitors_lifecycle()
+        return self._activity_service.resume()
+
+    def activity_summary(self, target_date: Any = None) -> DailyActivitySummary:
+        return self._activity_service.daily_summary(target_date)
+
+    def list_activity_sessions(
+        self,
+        *,
+        target_date: Any = None,
+        kind: ActivityKind | None = None,
+        category: ActivityCategory | None = None,
+        limit: int = 500,
+    ) -> list[ActivitySessionRecord]:
+        return self._activity_service.list_sessions(
+            target_date=target_date,
+            kind=kind,
+            category=category,
+            limit=limit,
+        )
+
+    def log_manual_activity(self, req: ManualActivityRequest) -> ActivitySessionRecord:
+        return self._activity_service.log_manual_activity(
+            title=req.title,
+            category=req.category,
+            duration_minutes=req.duration_minutes,
+            started_at=req.started_at,
+            notes=req.notes,
+        )
+
+    def delete_activity_session(self, session_id: str) -> DeleteResponse:
+        deleted = self._activity_service.delete_session(session_id)
+        msg = "Activity entry deleted." if deleted else f"Activity entry '{session_id}' not found."
+        return DeleteResponse(deleted=deleted, message=msg)
+
+    def list_activity_rules(self) -> list[ActivityRuleRecord]:
+        return self._activity_service.list_rules()
+
+    def upsert_activity_rule(self, req: ActivityRuleUpsertRequest) -> ActivityRuleRecord:
+        return self._activity_service.upsert_rule(
+            kind=req.kind,
+            pattern=req.pattern,
+            category=req.category,
+            reclassify_existing=req.reclassify_existing,
+        )
+
+    def delete_activity_rule(self, rule_id: str) -> DeleteResponse:
+        deleted = self._activity_service.delete_rule(rule_id)
+        msg = "Rule deleted." if deleted else f"Rule '{rule_id}' not found."
+        return DeleteResponse(deleted=deleted, message=msg)
+
+    def extension_registration_status(self) -> NativeHostRegistration:
+        return get_registration_status()
+
+    def register_browser_extension(
+        self,
+        req: RegisterExtensionRequest,
+    ) -> NativeHostRegistration:
+        reg = register_native_host(
+            req.extension_id,
+            register_chrome=req.register_chrome,
+            register_edge=req.register_edge,
+        )
+        updated = update_config_file({"monitoring": {"browser_extension_id": reg.extension_id}})
+        with self._lock:
+            self._settings = updated
+        self._activity_service.update_settings(updated.monitoring)
+        self._events.publish(SETTINGS_UPDATED, self.settings_view().model_dump())
+        return reg
+
+    def purge_activity(self) -> PurgeActivityResponse:
+        deleted = self._activity_service.purge_all()
+        return PurgeActivityResponse(
+            deleted_count=deleted,
+            summary=self._activity_service.daily_summary(),
+        )
+
     def shutdown(self) -> None:
-        """Cleanly stop active voice threads, sync scheduler, and SQLite engine."""
+        """Cleanly stop active voice threads, monitors, sync scheduler, and SQLite engine."""
         self._rollover_stop.set()
         if self._rollover_thread is not None and self._rollover_thread.is_alive():
             self._rollover_thread.join(timeout=2.0)
         self._rollover_thread = None
+        if self._windows_monitor is not None:
+            try:
+                self._windows_monitor.stop()
+            except Exception:
+                logger.warning("Error stopping WindowsMonitor.", exc_info=True)
+        if self._pipe_server is not None:
+            try:
+                self._pipe_server.stop()
+            except Exception:
+                logger.warning("Error stopping NamedPipeServer.", exc_info=True)
+        self._activity_service.shutdown()
         self._sync_service.stop_scheduler()
         self.stop_voice()
         self._db.dispose()

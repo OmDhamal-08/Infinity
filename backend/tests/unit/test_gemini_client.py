@@ -45,11 +45,13 @@ def test_format_api_error_messages() -> None:
     err_401 = genai_errors.APIError(401, {"error": {"message": "bad key"}})
     err_429 = genai_errors.APIError(429, {"error": {"message": "quota"}})
     err_404 = genai_errors.APIError(404, {"error": {"message": "missing"}})
+    err_504 = genai_errors.APIError(504, {"error": {"message": "Deadline expired"}})
     err_500 = genai_errors.APIError(500, {"error": {"message": "server oops"}})
 
     p401 = _format_api_error(err_401)
     p429 = _format_api_error(err_429)
     p404 = _format_api_error(err_404, model="gemini-old")
+    p504 = _format_api_error(err_504)
     p500 = _format_api_error(err_500)
 
     assert "API key" in str(p401)
@@ -58,6 +60,8 @@ def test_format_api_error_messages() -> None:
     assert p429.retryable_with_next_key is True
     assert "gemini-old" in str(p404)
     assert p404.retryable_with_next_key is False
+    assert "504" in str(p504)
+    assert p504.retryable_with_next_key is False
     assert "server oops" in str(p500)
     assert p500.retryable_with_next_key is False
 

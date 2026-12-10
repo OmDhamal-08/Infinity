@@ -279,3 +279,100 @@ def test_sticky_429_failover_switches_once_and_pins_backup(tmp_path: Path) -> No
         assert seen_keys == ["AIzaHealthyBackup2"]
     finally:
         components.db.dispose()
+
+
+def test_text_confirm_resolves_even_when_multiple_pending_exist(tmp_path: Path) -> None:
+    provider = _ScriptedGeminiProvider(
+        [
+            ProviderTurn(
+                function_calls=[ProviderFunctionCall(name="delete_task", args={"task": "Task A"})]
+            ),
+            ProviderTurn(
+                function_calls=[ProviderFunctionCall(name="delete_task", args={"task": "Task B"})]
+            ),
+        ]
+    )
+    components, _ = _build_env(tmp_path, provider)
+    try:
+        components.task_service.create_task(title="Task A")
+        components.task_service.create_task(title="Task B")
+
+        p1 = components.assistant.handle_text("please clean up task a")
+        p2 = components.assistant.handle_text("please clean up task b")
+        assert p1.intent == "ai_confirmation"
+        assert p2.intent == "ai_confirmation"
+        assert len(components.ai_permissions.list_pending()) == 2
+
+        assert components.assistant.is_pending_confirmation_reply("Confirm.") is True
+        assert components.assistant.is_pending_confirmation_reply("random chatter") is False
+
+        # Bare "Confirm." approves the latest pending confirmation (Task B), then Task A.
+        r1 = components.assistant.handle_text("Confirm.")
+        assert r1.success is True
+        remaining_titles = [t.title for t in components.task_service.list_tasks()]
+        assert remaining_titles == ["Task A"]
+
+        r2 = components.assistant.handle_text("yes confirm")
+        assert r2.success is True
+        assert components.task_service.list_tasks() == []
+    finally:
+        components.db.dispose()
+
+
+def test_compound_and_rich_task_commands_delegate_to_gemini_while_simple_stay_offline(
+    tmp_path: Path,
+) -> None:
+    provider = _ScriptedGeminiProvider(
+        [
+            ProviderTurn(
+                function_calls=[
+                    ProviderFunctionCall(
+                        name="create_task",
+                        args={
+                            "title": "Revise OS",
+                            "priority": "high",
+                            "estimated_minutes": 90,
+                        },
+                    ),
+                    ProviderFunctionCall(name="open_application", args={"app_name": "Notepad"}),
+                ]
+            ),
+            ProviderTurn(
+                function_calls=[
+                    ProviderFunctionCall(name="complete_task", args={"task": "Revise OS"}),
+                    ProviderFunctionCall(name="open_application", args={"app_name": "Notepad"}),
+                ]
+            ),
+        ]
+    )
+    components, app_ctrl = _build_env(tmp_path, provider)
+    try:
+        # Simple task with "and" between nouns stays offline (0 Gemini calls).
+        simple = components.assistant.handle_text("add task buy milk and eggs")
+        assert simple.success is True
+        assert simple.intent == "create_task"
+        assert provider.calls == []
+
+        # Compound task + app launch delegates to Gemini instead of creating one garbled task.
+        compound = components.assistant.handle_text(
+            "add a high priority task to revise OS for 90 minutes and open Notepad"
+        )
+        assert compound.success is True
+        assert compound.intent == "ai_agent"
+        assert len(provider.calls) == 1
+        assert app_ctrl.launched == ["Notepad"]
+        os_task = components.task_service.resolve_task("Revise OS")
+        assert os_task is not None
+        assert os_task.priority == "high"
+        assert os_task.estimated_minutes == 90
+
+        # Compound complete + open also delegates to Gemini cleanly.
+        comp2 = components.assistant.handle_text("complete task Revise OS and open Notepad")
+        assert comp2.success is True
+        assert comp2.intent == "ai_agent"
+        assert len(provider.calls) == 2
+        done_task = components.task_service.resolve_task("Revise OS")
+        assert done_task is not None
+        assert done_task.status == "done"
+    finally:
+        components.db.dispose()

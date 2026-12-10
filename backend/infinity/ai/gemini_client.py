@@ -141,6 +141,12 @@ def _format_api_error(
             status_code=404,
             retryable_with_next_key=False,
         )
+    if status_code == 504:
+        return AIProviderError(
+            "Gemini timed out on the server (504). Try a faster Flash model or retry.",
+            status_code=504,
+            retryable_with_next_key=False,
+        )
     message = getattr(exc, "message", None) or str(exc)
     return AIProviderError(
         f"Gemini request failed: {message}",

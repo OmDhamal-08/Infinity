@@ -1,7 +1,7 @@
 # Infinity — Project Explanation
 
 > **Canonical Project Knowledge Document**
-> Last updated: 2026-12-09 (Phase 5 — Gemini & Agentic Intelligence, `CHANGE-009`)
+> Last updated: 2026-12-10 (Phase 6 — Activity Monitoring, `CHANGE-013`)
 >
 > **Naming:** The project is named **Infinity** (Python package `infinity`, CLI `infinity`, env prefix `INFINITY_`, local data under `%LOCALAPPDATA%\Infinity`, wake phrases `"Hey Infinity"` / `"Infinity"`). Training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in [FUTURE_SCOPE.md](FUTURE_SCOPE.md) (`FS-001`).
 
@@ -56,7 +56,7 @@ Implementation statuses are strictly distinguished: **Planned**, **In Developmen
 | **Advanced Desktop Automation & Workflows** | Atomic `apps.toml` CRUD UI + on-demand Windows Start Menu/Store app discovery (`FS-004`), Chrome/Edge `--profile-directory` discovery & launching, Gmail account shortcuts (`mail/u/N`), safe non-destructive file/folder ops & bookmarks (`automation.toml`), and declarative multi-step verified workflows (`workflows.toml`, starter Placement Workspace template, live WebSocket step verification, and voice/text triggering). | `backend/infinity/automation/*`, `backend/infinity/core/tools/*`, `desktop/src/pages/AutomationPage.tsx` | **Implemented & Tested** (Phase 3) |
 | **Task Management & Local-First Sync** | SQLite + SQLAlchemy 2 + Alembic local task CRUD (`todo`, `in_progress`, `done`, priorities, categories, deadlines, time estimates, optional daily recurrence with automatic local-midnight rollover), soft-delete tombstones, completion % & overdue summary metrics, voice/text commands, JSON export & confirmed local purge, and optional Supabase Auth + RLS outbox sync (`keyring` token storage). | `backend/infinity/database/*`, `backend/infinity/productivity/task_service.py`, `backend/infinity/sync/*`, `backend/alembic/*`, `supabase/migrations/*`, `desktop/src/pages/TasksPage.tsx` | **Implemented & Tested** (Phase 4 + `CHANGE-011`) |
 | **Gemini AI & Agentic Intelligence** | Optional `google-genai` SDK integration (`gemini-3.6-flash` default, live `GET /api/v1/ai/models` filtering compatible text/tool Gemini models) layered behind deterministic offline routing, multi-key Windows Credential Manager pool with sticky `429`/auth failover, `ContextBuilder` minimal grounding, and `PermissionManager` confirmation gates (`Approve`/`Cancel` UI banner or voice/text `"confirm"`/`"cancel"`). | `backend/infinity/ai/*`, `backend/infinity/core/assistant.py`, `desktop/src/components/ui/PendingConfirmationsBanner.tsx`, `desktop/src/pages/SettingsPage.tsx` | **Implemented & Tested** (Phase 5) |
-| **Activity Monitoring (Apps, Websites, Manual)** | Event-driven Windows foreground app tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`), UWP resolution, MV3 Chrome extension, and manual offline activity logging. | `backend/infinity/monitoring/*`, `browser-extension/*` | **Planned** (Phase 6) |
+| **Activity Monitoring (Apps, Websites, Manual)** | Event-driven Windows foreground app tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`), UWP `ApplicationFrameHost.exe` child-process resolution, deterministic + user-overridable classifier, optional Chrome/Edge MV3 Native Messaging extension over per-user Windows Named Pipe, manual offline activity logging, and UI/tray pause controls. | `backend/infinity/monitoring/*`, `backend/infinity/core/tools/monitoring_tools.py`, `browser-extension/*`, `desktop/src/pages/ActivityPage.tsx`, `desktop/src-tauri/src/tray.rs` | **Implemented & Tested** (Phase 6) |
 | **Balanced Focus Manager** | Context-aware distraction detection considering pending tasks, remaining day time, breaks, cooldowns, and "intentional" overrides; focus sessions and productivity reports. | `backend/infinity/productivity/*` | **Planned** (Phase 7) |
 | **Sleep & Wellness Manager** | Bedtime/wake-up reminders, manually reported sleep logging, schedule consistency, late-night laptop reminders, and screen-break reminders (no physiological sleep-stage claims). | `backend/infinity/wellness/*` | **Planned** (Phase 8) |
 
@@ -78,15 +78,15 @@ Implementation statuses are strictly distinguished: **Planned**, **In Developmen
 | **faster-whisper + ctranslate2 (+ optional `[gpu]` NVIDIA wheels)** | Local speech-to-text | Auto-detects NVIDIA GPU (`large-v3-turbo`, `float16`, ~445 ms median latency) via pip-bundled `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` with automatic CPU `int8` (`base.en`) fallback, audio gain normalization, and dynamic vocabulary `initial_prompt`. | **Active** |
 | **piper-tts + pywin32 (SAPI fallback)** | Local text-to-speech & Windows APIs | High-quality neural voice (`en_GB-alan-medium`) isolated behind `TextToSpeech` protocol with automatic SAPI failover. | **Active** |
 | **psutil** | Process verification & benchmarking | Verifies launched Windows executables and tracks backend RSS memory. | **Active** |
-| **SQLite + SQLAlchemy 2 + Alembic (`infinity.db`)** | Embedded local relational DB & schema migrations | ACID local-first storage for tasks and transactional sync outbox with WAL journaling and bundled PyInstaller migrations (`ADR-0005`). | **Active** |
+| **SQLite + SQLAlchemy 2 + Alembic (`infinity.db`)** | Embedded local relational DB & schema migrations | ACID local-first storage for tasks, transactional sync outbox, and local-only activity monitoring tables (`activity_sessions`, `activity_rules`) with WAL journaling and bundled PyInstaller migrations (`ADR-0005`, `ADR-0007`). | **Active** |
+| **Win32 `ctypes` + `psutil` + Chrome/Edge MV3 Extension** | Event-driven foreground, idle & browser domain monitoring | Captures `SetWinEventHook` foreground transitions, `GetLastInputInfo` idle time, and UWP child PIDs without `pywinauto` COM bloat, paired with a least-privilege MV3 extension over per-user Named Pipe (`ADR-0007`). | **Active** |
 | **httpx + keyring (+ optional Supabase Auth/RLS)** | Cloud sync HTTP client & credential storage | Direct GoTrue/PostgREST client over TLS without heavy SDK bloat; stores OAuth tokens and Gemini API keys in Windows Credential Manager via `keyring`. | **Active** |
 | **google-genai** | Optional Gemini AI function calling | Official Google Gen AI SDK (`gemini-2.5-flash` default) behind a mockable `GeminiProvider` protocol mapped onto allowlisted `ToolRegistry` schemas. | **Active** |
 | **Pytest + pytest-cov + Ruff + Pyright + Vitest + Cargo Clippy** | Cross-stack quality toolchain | Automated backend unit/integration tests, linting/formatting, static type checking, frontend unit tests, and Rust tests/lints. | **Active** |
 
-### Planned Remaining Stack (Phases 6–10)
+### Planned Remaining Stack (Phases 7–10)
 | Layer | Technologies | Notes / Validated Refinements |
 |---|---|---|
-| **Extended Windows Monitoring (Phase 6)** | `pywinauto`, Chrome MV3 extension | Event-driven `SetWinEventHook` + Chrome Native Messaging extension. |
 | **Analytics & Scheduling (Phases 7–8)** | Recharts, APScheduler | Local productivity visualizations and background wellness schedules. |
 
 ---
@@ -158,13 +158,13 @@ Detailed feature workflows will be documented here as each phase is implemented.
 
 ## 8. Windows Integration
 
-- **Implemented (Phases 0–2):**
+- **Implemented (Phases 0–6):**
   - Per-user config under `%APPDATA%\Infinity` (`config.toml`, `apps.toml`) and local runtime data/models/logs under `%LOCALAPPDATA%\Infinity`.
   - Non-shell process launching via `subprocess.Popen([path, *args], creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)`, URI launching via `os.startfile`, and Store app launching via `explorer.exe shell:AppsFolder\<AUMID>`.
   - Launch verification via `proc.wait(timeout=1.0)` + `psutil` process check, with `verify="none"` for `explorer.exe` (which returns exit code 1 even on success).
   - Pip-installed NVIDIA DLL discovery (`cuda_support.register_nvidia_dll_dirs()`) using `os.add_dll_directory` and `PATH` injection.
   - Tauri 2 Windows shell with single-instance lock, system tray menu, minimize-to-tray, Windows user startup (`tauri-plugin-autostart`), `CREATE_NO_WINDOW` sidecar spawning attached to a Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), native OS notifications, and borderless always-on-top nudge window.
-- **Planned (Phases 3, 6):** Chrome profile launching (`--profile-directory`), event-driven foreground tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`, no keystroke capture), and UWP (`ApplicationFrameHost.exe`) child-process resolution without administrator privileges.
+  - Chrome/Edge `--profile-directory` launching, event-driven foreground tracking (`SetWinEventHook`), idle detection (`GetLastInputInfo`, no keystroke capture), UWP `ApplicationFrameHost.exe` child-process resolution without administrator privileges, and Chrome/Edge MV3 Native Messaging over a current-user-restricted Windows Named Pipe (`HKCU` manifest registration).
 
 ---
 
@@ -191,15 +191,16 @@ Implemented in Phase 2 (`desktop/src/`):
 
 - **Design System:** Restrained solid-color desktop palette (dark charcoal `#141518` / `#1B1D22` / `#23262D` default + light `#F5F6F8` / `#FFFFFF` theme, calm slate-cobalt `#4A78B8` accent, 1 px borders, offline-bundled IBM Plex Sans font, zero neon/glows/decorative gradients).
 - **Implemented Screens & Chrome:**
-  - **Persistent Status Bar & Left Sidebar:** Live sidecar + WebSocket indicator, live voice state badge, quick Start/Pause/Resume/Push-to-Talk buttons, and navigation across active Phase 2–4 screens (**Home**, **Voice Assistant**, **Automation**, **Tasks**, **Settings**) plus clearly labeled upcoming roadmap views (**Activity**, **Focus Manager**, **Analytics**, **Sleep & Wellness**).
-  - **Home (`HomePage.tsx`):** Quick text command bar (with optional TTS speak toggle), runtime snapshot cards (STT model/device, wake/TTS engines, local model readiness), real session activity feed, **Tasks Overview** summary card with quick complete actions, and one-click Quick-Launch Apps from `AppRegistry`.
+  - **Persistent Status Bar & Left Sidebar:** Live sidecar + WebSocket indicator, live voice state badge, quick Start/Pause/Resume/Push-to-Talk buttons, and navigation across active Phase 2–6 screens (**Home**, **Voice Assistant**, **Automation**, **Tasks**, **Activity**, **Settings**) plus clearly labeled upcoming roadmap views (**Focus Manager**, **Analytics**, **Sleep & Wellness**).
+  - **Home (`HomePage.tsx`):** Quick text command bar (with optional TTS speak toggle), runtime snapshot cards (STT model/device, wake/TTS engines, local model readiness), real session activity feed, **Tasks Overview** summary card with quick complete actions, **Activity Today** snapshot card, and one-click Quick-Launch Apps from `AppRegistry`.
   - **Voice Assistant (`VoicePage.tsx`):** Minimal `motion` status indicator (respecting `prefers-reduced-motion`), Start/Stop/Pause/Resume/Push-to-Talk controls, live in-memory transcription feed with confidence metrics, and voice command reply history.
   - **Automation (`AutomationPage.tsx`):** Three tabs for **Workflows** (live per-step WebSocket progress, starter Placement Workspace template, custom builder), **App Registry** (CRUD + `FS-004` discovery), and **Profiles, Gmail, Websites & Folders** (live detected browser profiles and one-click launches).
   - **Tasks (`TasksPage.tsx`):** Offline-first SQLite task board with priority/category/deadline/estimate controls, `Once`/`Daily` recurrence scheduling with automatic local-midnight reset, inline editing, completion progress bar, search, and status/schedule filters synced live via WebSocket.
-  - **Settings (`SettingsPage.tsx`):** Tabbed `config.toml`-persisted preferences for **Voice & Audio** (microphone selector, interactive 3-second Mic & STT Test `FS-003`, wake engine, STT device, TTS engine, VAD threshold/silence sliders, chime & gain toggles), **AI Assistant** (privacy & free-tier notice acknowledgement, Gemini routing toggle, model & confirmation policy selectors, Windows Credential Manager API key save/test/delete), **Desktop & Notifications** (theme, auto-start voice toggle, minimize-to-tray, Windows autostart, OS notification & interactive nudge testers), **Sync & Data** (optional Supabase project URL/anon key, Windows Credential Manager auth sign-in/out, Sync Now, JSON export, confirmed local task purge), and **Models & Diagnostics** (model status/download and local paths).
+  - **Activity (`ActivityPage.tsx`):** Explicit consent gate, live foreground app & browser extension status cards, pause/timed-pause/resume controls, daily category breakdown, Top Apps / Top Domains lists, 1-click app/domain category overrides, offline manual activity logging, and Chrome/Edge MV3 Native Messaging setup drawer.
+  - **Settings (`SettingsPage.tsx`):** Tabbed `config.toml`-persisted preferences for **Voice & Audio** (microphone selector, interactive 3-second Mic & STT Test `FS-003`, wake engine, STT device, TTS engine, VAD threshold/silence sliders, chime & gain toggles), **AI Assistant** (privacy & free-tier notice acknowledgement, Gemini routing toggle, model & confirmation policy selectors, Windows Credential Manager API key save/test/delete), **Desktop & Notifications** (theme, auto-start voice toggle, minimize-to-tray, Windows autostart, Activity Monitoring idle threshold & local window-title privacy toggle, OS notification & interactive nudge testers), **Sync & Data** (optional Supabase project URL/anon key, Windows Credential Manager auth sign-in/out, Sync Now, JSON export, confirmed local task & activity history purge), and **Models & Diagnostics** (model status/download and local paths).
   - **AI Confirmation Banner (`PendingConfirmationsBanner.tsx`):** Solid-color prompt displayed on Home and Voice Assistant screens whenever an AI-proposed destructive or sensitive tool call awaits user **Approve** or **Cancel** action.
   - **Interactive Nudge Window (`NudgePage.tsx`):** Hidden borderless always-on-top toast window positioned bottom-right above the Windows taskbar for clickable action buttons.
-  - **Windows System Tray (`tray.rs`):** Left-click restores window; right-click menu offers Show/Hide, Pause/Resume Voice, Push-to-Talk, and Quit Infinity.
+  - **Windows System Tray (`tray.rs`):** Left-click restores window; right-click menu offers Show/Hide, Pause/Resume Voice, Pause/Resume Monitoring, Push-to-Talk, and Quit Infinity.
 
 ---
 
@@ -214,7 +215,7 @@ Implemented in Phase 2 (`desktop/src/`):
 
 ## 13. Project Folder Structure
 
-Actual current repository structure (Phase 5):
+Actual current repository structure (Phase 6):
 
 ```text
 Infinity/
@@ -228,14 +229,15 @@ Infinity/
 ├── backend/
 │   ├── alembic/                      # Alembic SQLite migration environment & version scripts
 │   ├── infinity/
-│   │   ├── __init__.py               # Package version (0.6.0) & APP_NAME ("Infinity")
-│   │   ├── __main__.py               # CLI: info, devices, models, text, voice, mic-test, serve
+│   │   ├── __init__.py               # Package version (0.7.0) & APP_NAME ("Infinity")
+│   │   ├── __main__.py               # CLI: info, devices, models, text, voice, mic-test, serve, native-host
 │   │   ├── ai/                       # Gemini client, ContextBuilder, PermissionManager, AgentOrchestrator, keyring store
 │   │   ├── api/                      # FastAPI routes, WebSocket EventHub, schemas, host/bearer auth
 │   │   ├── automation/               # App/browser/file controllers, target resolver, workflows
-│   │   ├── config/                   # Windows paths, Settings/Sync/AISettings, atomic TOML writer
+│   │   ├── config/                   # Windows paths, Settings/Sync/AISettings/MonitoringSettings, atomic TOML writer
 │   │   ├── core/                     # Assistant, bootstrap, CommandRouter, EventBus, ToolRegistry
 │   │   ├── database/                 # SQLAlchemy 2 models, Alembic runner, TaskRepository, export/purge
+│   │   ├── monitoring/               # ActivityService, classifier, repository, Win32 monitor, Named Pipe, Native Messaging
 │   │   ├── productivity/             # TaskService domain logic, summaries & EventBus notifications
 │   │   ├── sync/                     # Keyring SecretStore, httpx Supabase client & outbox SyncService
 │   │   ├── utils/                    # Idempotent rotating file + console logger
@@ -243,18 +245,19 @@ Infinity/
 │   ├── tests/
 │   │   ├── conftest.py               # Isolated env fixture + REAL_MODEL_DIR capture
 │   │   ├── integration/              # E2E placement workflow, sidecar startup & voice roundtrip
-│   │   └── unit/                     # Unit & API test modules (AI, database, tasks, sync, automation, voice)
+│   │   └── unit/                     # Unit & API test modules (monitoring, AI, database, tasks, sync, automation, voice)
 │   ├── alembic.ini                   # Alembic configuration (bundled into sidecar)
 │   ├── infinity_sidecar.spec         # PyInstaller --onedir build spec
 │   ├── sidecar_entry.py              # PyInstaller executable entrypoint
 │   └── pyproject.toml
+├── browser-extension/                # Least-privilege Chrome/Edge MV3 Native Messaging extension
 ├── desktop/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── layout/               # AppShell, StatusBar
 │   │   │   └── ui/                   # Solid-color Button, Card, Badge, Switch, PendingConfirmationsBanner
 │   │   ├── lib/                      # Typed API client, WebSocket client, Tauri IPC wrapper
-│   │   ├── pages/                    # Home, Voice, Automation, Tasks, Settings, Nudge, Placeholder
+│   │   ├── pages/                    # Home, Voice, Automation, Tasks, Activity, Settings, Nudge, Placeholder
 │   │   ├── stores/                   # Zustand appStore
 │   │   ├── types/                    # TypeScript API/WS contracts
 │   │   ├── __tests__/                # Vitest component, store & API client tests
@@ -277,7 +280,8 @@ Infinity/
 │   │   ├── ADR-0003-desktop-bridge-and-sidecar.md
 │   │   ├── ADR-0004-desktop-automation-and-workflows.md
 │   │   ├── ADR-0005-sqlite-and-outbox-sync.md
-│   │   └── ADR-0006-gemini-tool-calling-and-permissions.md
+│   │   ├── ADR-0006-gemini-tool-calling-and-permissions.md
+│   │   └── ADR-0007-activity-monitoring-and-native-messaging.md
 │   ├── development-standards.md
 │   ├── implementation-roadmap.md
 │   └── security.md
@@ -298,7 +302,7 @@ Infinity/
 
 ## 14. Current Project Status
 
-- **Current Development Phase:** Phase 5 — Gemini & Agentic Intelligence (`CHANGE-009`) on `feature/phase5-gemini-agent`.
+- **Current Development Phase:** Phase 6 — Activity Monitoring (`CHANGE-013`) on `feature/phase6-activity-monitoring`.
 - **Target Development Hardware:** 16 GB RAM, dedicated NVIDIA GPU (8 GB VRAM) — CUDA acceleration verified (`large-v3-turbo`, `float16`, < 500 ms median STT latency), with automatic CPU `int8` (`base.en`) fallback preserved for CPU-only machines. Rust (`1.100.1`) and Visual Studio Build Tools are installed under `D:\DevTools`.
 - **Completed Functionality:**
   - Phase 0 foundation (`CHANGE-001`): Python 3.11 backend package (`infinity`), typed settings, Windows paths, rotating logging, CLI, developer scripts, Windows CI, and canonical documentation.
@@ -306,13 +310,15 @@ Infinity/
   - Phase 2 desktop application (`CHANGE-005`): Authenticated local FastAPI + WebSocket bridge (`127.0.0.1:0`, stdin bearer token, `Host` header & Tauri CORS checks), atomic `config.toml` writer, Standby-by-default voice lifecycle, Tauri 2 Rust shell with Windows Job Object sidecar cleanup, system tray, single-instance lock, autostart, React + TypeScript solid-color UI (Home, Voice Assistant, Settings with `FS-003` mic calibration, interactive Windows nudge window), and verified PyInstaller `--onedir` sidecar bundle.
   - Phase 3 desktop automation & workflows (`CHANGE-006`): Atomic `apps.toml` CRUD UI + live reload, on-demand Windows Start Menu/Store app discovery (`FS-004`), Chrome/Edge profile discovery & `--profile-directory` launching, Gmail `mail/u/N` shortcuts, safe file/folder operations & bookmarks (`automation.toml`), declarative multi-step verified workflows (`workflows.toml`, starter Placement Workspace template, real-time WebSocket step verification, voice/text workflow & shortcut commands), and full Automation & Workflows desktop UI (`AutomationPage.tsx`).
   - Phase 4 task management & local-first sync (`CHANGE-008`, `CHANGE-011`): Local SQLite (`infinity.db`, WAL mode) with SQLAlchemy 2 + Alembic migrations (bundled in PyInstaller sidecar), `TaskRepository` + `TaskService` (CRUD, priorities, categories, deadlines, time estimates, daily recurring tasks with automatic local-date rollover and midnight background refresh, soft-delete tombstones, completion % analytics), allowlisted `task_tools` & voice/text commands, optional Supabase Auth + RLS outbox sync (`keyring` token storage, exponential retry backoff, last-write-wins reconciliation), JSON data export & confirmed local task purge, and desktop **Tasks** view (`TasksPage.tsx`), Home Tasks Overview card, and **Sync & Data** settings tab.
-  - Phase 5 Gemini & agentic intelligence (`CHANGE-009`): `google-genai` SDK integration (`gemini-2.5-flash` default) behind `GeminiProvider`, `ContextBuilder` minimal local catalog/task grounding, `PermissionManager` confirmation gates (`destructive` vs `all`), `AgentOrchestrator` multi-turn planner/executor/verifier with voice/text `"confirm"`/`"cancel"` resolution, `GeminiKeyStore` (`keyring`), REST/WebSocket `/api/v1/ai/*` endpoints, **Settings → AI Assistant** privacy/key UI, and `PendingConfirmationsBanner` approval cards on Home and Voice pages.
-- **Work in Progress:** Phase 5 implemented and verified on `feature/phase5-gemini-agent`.
-- **Pending Functionality:** Phases 6–10 (Activity Monitoring, Balanced Focus Manager, Sleep & Wellness, Advanced Agentic Capabilities, Release Packaging).
+  - Phase 5 Gemini & agentic intelligence (`CHANGE-009`, `CHANGE-010`, `CHANGE-012`): `google-genai` SDK integration (`gemini-3.6-flash` default, live model discovery) behind `GeminiProvider`, `ContextBuilder` minimal local catalog/task grounding, `PermissionManager` confirmation gates (`destructive` vs `all`), `AgentOrchestrator` multi-turn planner/executor/verifier with voice/text `"confirm"`/`"cancel"` resolution, `GeminiKeyStore` multi-key Windows Credential Manager pool with sticky failover, REST/WebSocket `/api/v1/ai/*` endpoints, **Settings → AI Assistant** privacy/key UI, and `PendingConfirmationsBanner` approval cards on Home and Voice pages.
+  - Phase 6 activity monitoring (`CHANGE-013`): Consent-first local activity tracking (`activity_sessions`, `activity_rules` via Alembic `0003_activity_monitoring`), `WindowsMonitor` (`SetWinEventHook` foreground listener, `ApplicationFrameHost.exe` UWP child-process resolution, `GetLastInputInfo` idle detection with sleep-gap closure), `ActivityClassifier` (user overrides + `AppStore` + defaults), `ActivityService` (browser vs. app overlap deduplication, timed/indefinite pause, manual offline activity logging), Chrome/Edge MV3 extension (`browser-extension/`) over per-user Windows Named Pipe (`native_host.py`, `pipe_server.py`, `native_installer.py`), `monitoring_tools.py`, `/api/v1/monitoring/*` endpoints, **Activity** screen (`ActivityPage.tsx`), Home **Activity Today** card, Settings monitoring controls, and Windows system tray **Pause / Resume Monitoring**.
+- **Work in Progress:** Phase 6 implemented and verified on `feature/phase6-activity-monitoring`.
+- **Pending Functionality:** Phases 7–10 (Balanced Focus Manager, Sleep & Wellness, Advanced Agentic Capabilities, Release Packaging).
 - **Known Limitations:**
   - With CUDA + cuBLAS/cuDNN + `large-v3-turbo` + Piper + Silero VAD loaded simultaneously, host process RSS is ~1 GB (plus ~1.6 GB GPU VRAM); desktop launches in Standby by default (`auto_start_voice = false`) and users can select `cpu` in Settings for lower-RAM operation.
   - Default `"Hey Infinity"` wake activation runs via Silero VAD + `faster-whisper`; training an optional dedicated `hey_infinity.onnx` model for `openWakeWord` is tracked in `FUTURE_SCOPE.md` (`FS-001`).
-- **Next Planned Milestone:** Phase 6 — Activity Monitoring (`SetWinEventHook` foreground tracking, `GetLastInputInfo` idle detection, Chrome MV3 Native Messaging extension, and manual offline activity logging).
+  - Unpacked browser extension setup requires pasting the Extension ID once in **Activity → Extension Setup** until published with a fixed store ID.
+- **Next Planned Milestone:** Phase 7 — Balanced Focus Manager (deterministic distraction scoring against pending tasks, remaining daily time, planned breaks, cooldowns, timed focus sessions, and analytics charts).
 
 ---
 
