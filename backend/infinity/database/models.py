@@ -77,3 +77,44 @@ class SyncStateModel(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+
+
+class ActivitySessionModel(Base):
+    """Local-only activity tracking segment (foreground app, domain, or manual log)."""
+
+    __tablename__ = "activity_sessions"
+    __table_args__ = (
+        Index("ix_activity_sessions_started_at", "started_at"),
+        Index("ix_activity_sessions_kind_started", "kind", "started_at"),
+        Index("ix_activity_sessions_identifier", "identifier"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject: Mapped[str] = mapped_column(String(240), nullable=False)
+    identifier: Mapped[str] = mapped_column(String(240), nullable=False)
+    category: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown")
+    browser: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    window_title: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class ActivityRuleModel(Base):
+    """User-defined category override for an application executable or domain."""
+
+    __tablename__ = "activity_rules"
+    __table_args__ = (Index("ix_activity_rules_kind_pattern", "kind", "pattern", unique=True),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    pattern: Mapped[str] = mapped_column(String(240), nullable=False)
+    category: Mapped[str] = mapped_column(String(24), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )

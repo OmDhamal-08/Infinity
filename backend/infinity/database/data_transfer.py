@@ -13,6 +13,7 @@ from infinity import __version__
 from infinity.config.paths import resolve_config_file
 from infinity.config.settings import Settings
 from infinity.database.task_repository import TaskRecord, TaskRepository
+from infinity.monitoring.repository import ActivityRepository
 
 
 class LocalDataExport(BaseModel):
@@ -62,3 +63,8 @@ def export_local_data(settings: Settings, task_repo: TaskRepository) -> LocalDat
 def purge_local_tasks(task_repo: TaskRepository) -> int:
     """Permanently clear all local SQLite tasks and sync queue state."""
     return task_repo.purge_all()
+
+
+def purge_local_activity(activity_repo: ActivityRepository) -> int:
+    """Permanently clear all local SQLite activity sessions."""
+    return activity_repo.purge_all()

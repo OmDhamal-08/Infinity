@@ -428,3 +428,45 @@ def test_voice_manager_stt_keyword_wake_mode() -> None:
         mgr_stray.run_once(frame)
     assert tts_stray.spoken == ["It's 2:15 PM."]
     assert mgr_stray.state == VoiceState.IDLE
+
+
+def test_stt_wake_mode_accepts_bare_confirm_when_confirmation_pending() -> None:
+    from infinity.core.intents import CommandResult
+
+    class _ConfirmAssistant:
+        def __init__(self) -> None:
+            self.pending = True
+            self.handled: list[str] = []
+
+        def is_pending_confirmation_reply(self, text: str) -> bool:
+            return self.pending and text.strip().lower().rstrip(".") == "confirm"
+
+        def handle_text(self, text: str) -> CommandResult:
+            self.handled.append(text)
+            self.pending = False
+            return CommandResult(success=True, message="Confirmed.", intent="ai_agent")
+
+    assistant = _ConfirmAssistant()
+    endpointer = SpeechEndpointer(
+        vad=_FakeVad([0.9, 0.9, 0.1, 0.1]),
+        speech_start_ms=160,
+        silence_end_ms=160,
+    )
+    tts = _FakeTts()
+    mgr = VoiceManager(
+        mic=_FakeMic(),
+        wake=None,
+        endpointer=endpointer,
+        stt=_FakeStt(Transcription(text="Confirm.", avg_logprob=-0.2, no_speech_prob=0.05)),
+        tts=tts,
+        assistant=assistant,  # type: ignore[arg-type]
+        events=EventBus(),
+        use_wake_word=True,
+    )
+    mgr._set_state(VoiceState.IDLE)
+    frame = np.zeros(1280, dtype=np.int16)
+    for _ in range(4):
+        mgr.run_once(frame)
+
+    assert assistant.handled == ["Confirm."]
+    assert tts.spoken == ["Confirmed."]

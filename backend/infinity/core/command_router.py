@@ -139,6 +139,18 @@ _COMPLETE_TASK_RE = re.compile(
     r"mark\s+(?:the\s+task\s+)?(?P<mark_task>.+?)\s+(?:as\s+)?(?:done|complete|completed|finished))$"
 )
 _DELETE_TASK_RE = re.compile(r"^(?:delete|remove)\s+(?:the\s+)?task\s+(?P<task>.+)$")
+_PAUSE_MONITORING_RE = re.compile(
+    r"^(?:pause|stop)\s+(?:activity\s+)?monitoring(?:\s+for\s+(?P<minutes>\d+)\s+(?:min|mins|minute|minutes))?$"
+)
+_RESUME_MONITORING_RE = re.compile(r"^(?:resume|start|unpause)\s+(?:activity\s+)?monitoring$")
+_ACTIVITY_SUMMARY_RE = re.compile(
+    r"^(?:(?:show|view|check|get)\s+(?:my\s+)?activity(?:\s+summary)?|"
+    r"activity\s+summary|how\s+productive\s+(?:was\s+i|am\s+i)(?:\s+today)?)$"
+)
+_LOG_MANUAL_ACTIVITY_RE = re.compile(
+    r"^log\s+(?:a\s+)?(?P<minutes>\d+)\s+(?:min|mins|minute|minutes)\s+"
+    r"(?:of\s+)?(?P<title>.+?)(?:\s+as\s+(?P<category>productive|learning|entertainment|neutral|break))?$"
+)
 
 
 def _clean_text(text: str) -> str:
@@ -308,6 +320,31 @@ class CommandRouter:
             target = delete_match.group("task").strip()
             if target:
                 return Intent(name="delete_task", slots={"task": target}, raw_text=text)
+
+        pause_mon_match = _PAUSE_MONITORING_RE.match(normalized)
+        if pause_mon_match:
+            mins = pause_mon_match.group("minutes")
+            slots = {"minutes": mins} if mins else {}
+            return Intent(name="pause_monitoring", slots=slots, raw_text=text)
+
+        if _RESUME_MONITORING_RE.match(normalized):
+            return Intent(name="resume_monitoring", raw_text=text)
+
+        if _ACTIVITY_SUMMARY_RE.match(normalized):
+            return Intent(name="activity_summary", raw_text=text)
+
+        log_act_match = _LOG_MANUAL_ACTIVITY_RE.match(normalized)
+        if log_act_match:
+            title = (log_act_match.group("title") or "").strip()
+            minutes = log_act_match.group("minutes") or ""
+            cat = (log_act_match.group("category") or "").strip()
+            if not cat and title == "break":
+                cat = "break"
+            if title and minutes:
+                slots = {"title": title, "minutes": minutes}
+                if cat:
+                    slots["category"] = cat
+                return Intent(name="log_manual_activity", slots=slots, raw_text=text)
 
         wf_match = _RUN_WORKFLOW_RE.match(normalized)
         if wf_match:

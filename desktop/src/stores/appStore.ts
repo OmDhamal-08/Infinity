@@ -9,13 +9,19 @@ import {
 } from "@/lib/tauri";
 import { InfinityEventSocket } from "@/lib/ws";
 import type {
+  ActivityCategory,
   ActivityItem,
+  ActivityKind,
+  ActivityRuleRecord,
+  ActivityRuleUpsertRequest,
+  ActivitySessionRecord,
   AIModelInfo,
   AIStatus,
   AppInfo,
   AppUpsertRequest,
   AudioDeviceInfo,
   BrowserProfile,
+  DailyActivitySummary,
   DiscoveredApp,
   FolderBookmark,
   FolderBookmarkUpsertRequest,
@@ -23,7 +29,10 @@ import type {
   GmailShortcutUpsertRequest,
   LiveTranscript,
   LocalDataExport,
+  ManualActivityRequest,
   MicTestResponse,
+  MonitoringStatus,
+  NativeHostRegistration,
   OpenBrowserProfileRequest,
   PendingConfirmation,
   PlacementTemplateRequest,
@@ -100,6 +109,13 @@ interface AppStore {
   aiModelsBusy: boolean;
   aiBusy: boolean;
   pendingConfirmations: PendingConfirmation[];
+  monitoringStatus: MonitoringStatus | null;
+  activitySummary: DailyActivitySummary | null;
+  activitySessions: ActivitySessionRecord[];
+  activityRules: ActivityRuleRecord[];
+  extensionRegistration: NativeHostRegistration | null;
+  selectedActivityDate: string;
+  monitoringLoading: boolean;
   notice: { kind: "info" | "success" | "error"; text: string } | null;
 
   setActiveSection: (section: NavSection) => void;
@@ -132,6 +148,24 @@ interface AppStore {
   testAiConnection: () => Promise<void>;
   approveAiConfirmation: (confirmationId: string) => Promise<void>;
   rejectAiConfirmation: (confirmationId: string) => Promise<void>;
+  refreshMonitoring: (filters?: {
+    date?: string;
+    kind?: ActivityKind;
+    category?: ActivityCategory;
+  }) => Promise<void>;
+  grantMonitoringConsent: () => Promise<void>;
+  pauseMonitoring: (minutes?: number | null) => Promise<void>;
+  resumeMonitoring: () => Promise<void>;
+  logManualActivity: (req: ManualActivityRequest) => Promise<void>;
+  deleteActivitySession: (sessionId: string) => Promise<void>;
+  saveActivityRule: (req: ActivityRuleUpsertRequest) => Promise<void>;
+  deleteActivityRule: (ruleId: string) => Promise<void>;
+  registerBrowserExtension: (
+    extensionId: string,
+    registerChrome?: boolean,
+    registerEdge?: boolean,
+  ) => Promise<void>;
+  purgeActivityHistory: () => Promise<void>;
   refreshAutomation: () => Promise<void>;
   refreshDevices: () => Promise<void>;
   saveApp: (req: AppUpsertRequest) => Promise<void>;
@@ -217,6 +251,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
   aiModelsBusy: false,
   aiBusy: false,
   pendingConfirmations: [],
+  monitoringStatus: null,
+  activitySummary: null,
+  activitySessions: [],
+  activityRules: [],
+  extensionRegistration: null,
+  selectedActivityDate: new Date().toLocaleDateString("en-CA"),
+  monitoringLoading: false,
   notice: null,
 
   setActiveSection: (section) => set({ activeSection: section }),
@@ -239,6 +280,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
         tasksRes,
         syncStatus,
         aiStatus,
+        monitoringStatus,
+        activitySummary,
+        activitySessions,
+        activityRules,
+        extensionRegistration,
       ] = await Promise.all([
         client.getStatus(),
         client.getSettings(),
@@ -255,14 +301,17 @@ export const useAppStore = create<AppStore>((set, get) => ({
         client.getTasks().catch(() => ({ tasks: [] as TaskItem[], summary: null })),
         client.getSyncStatus().catch(() => null as SyncStatus | null),
         client.getAiStatus().catch(() => null as AIStatus | null),
+        client.getMonitoringStatus().catch(() => null as MonitoringStatus | null),
+        client.getActivitySummary().catch(() => null as DailyActivitySummary | null),
+        client
+          .getActivitySessions({ date: new Date().toLocaleDateString("en-CA") })
+          .catch(() => [] as ActivitySessionRecord[]),
+        client.getActivityRules().catch(() => [] as ActivityRuleRecord[]),
+        client.getExtensionRegistration().catch(() => null as NativeHostRegistration | null),
       ]);
 
       applyThemeClass(settings.desktop.theme);
       await setMinimizeToTray(settings.desktop.minimize_to_tray);
-
-      const aiModels = aiStatus?.api_key_configured
-        ? await client.getAiModels().catch(() => [] as AIModelInfo[])
-        : [];
 
       set({
         client,
@@ -280,8 +329,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
         taskSummary: tasksRes.summary,
         syncStatus,
         aiStatus,
-        aiModels,
         pendingConfirmations: aiStatus?.pending_confirmations ?? [],
+        monitoringStatus,
+        activitySummary,
+        activitySessions,
+        activityRules,
+        extensionRegistration,
         activity: status.recent_activity,
         autostartEnabled,
         connectionStatus: "connected",
@@ -1197,6 +1250,232 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
+  refreshMonitoring: async (filters) => {
+    const client = get().client;
+    if (!client) return;
+    const targetDate = filters?.date ?? get().selectedActivityDate;
+    set({ monitoringLoading: true, selectedActivityDate: targetDate });
+    try {
+      const [monitoringStatus, activitySummary, activitySessions, activityRules, extensionRegistration] =
+        await Promise.all([
+          client.getMonitoringStatus(),
+          client.getActivitySummary(targetDate),
+          client.getActivitySessions({
+            date: targetDate,
+            kind: filters?.kind,
+            category: filters?.category,
+          }),
+          client.getActivityRules(),
+          client.getExtensionRegistration(),
+        ]);
+      set({
+        monitoringStatus,
+        activitySummary,
+        activitySessions,
+        activityRules,
+        extensionRegistration,
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to load activity data.",
+        },
+      });
+    } finally {
+      set({ monitoringLoading: false });
+    }
+  },
+
+  grantMonitoringConsent: async () => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const [monitoringStatus, settings] = await Promise.all([
+        client.grantMonitoringConsent(),
+        client.getSettings(),
+      ]);
+      set({
+        monitoringStatus,
+        settings,
+        notice: { kind: "success", text: "Local activity monitoring enabled." },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to enable monitoring.",
+        },
+      });
+    }
+  },
+
+  pauseMonitoring: async (minutes) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const monitoringStatus = await client.pauseMonitoring(minutes);
+      set({
+        monitoringStatus,
+        notice: {
+          kind: "info",
+          text: minutes
+            ? `Activity monitoring paused for ${minutes} minute(s).`
+            : "Activity monitoring paused.",
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to pause monitoring.",
+        },
+      });
+    }
+  },
+
+  resumeMonitoring: async () => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const monitoringStatus = await client.resumeMonitoring();
+      set({
+        monitoringStatus,
+        notice: { kind: "success", text: "Activity monitoring resumed." },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to resume monitoring.",
+        },
+      });
+    }
+  },
+
+  logManualActivity: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.logManualActivity(req);
+      await get().refreshMonitoring();
+      set({ notice: { kind: "success", text: `Logged "${req.title}".` } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to log activity.",
+        },
+      });
+    }
+  },
+
+  deleteActivitySession: async (sessionId) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.deleteActivitySession(sessionId);
+      await get().refreshMonitoring();
+      set({ notice: { kind: "info", text: "Activity entry removed." } });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to remove activity entry.",
+        },
+      });
+    }
+  },
+
+  saveActivityRule: async (req) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.upsertActivityRule(req);
+      await get().refreshMonitoring();
+      set({
+        notice: {
+          kind: "success",
+          text: `Updated "${req.pattern}" category to ${req.category}.`,
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to update category rule.",
+        },
+      });
+    }
+  },
+
+  deleteActivityRule: async (ruleId) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      await client.deleteActivityRule(ruleId);
+      await get().refreshMonitoring();
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to remove rule.",
+        },
+      });
+    }
+  },
+
+  registerBrowserExtension: async (extensionId, registerChrome = true, registerEdge = true) => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const reg = await client.registerExtension({
+        extension_id: extensionId,
+        register_chrome: registerChrome,
+        register_edge: registerEdge,
+      });
+      const monitoringStatus = await client.getMonitoringStatus();
+      set({
+        extensionRegistration: reg,
+        monitoringStatus,
+        notice: {
+          kind: "success",
+          text: "Browser Native Messaging host registered in HKCU.",
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to register browser extension.",
+        },
+      });
+    }
+  },
+
+  purgeActivityHistory: async () => {
+    const client = get().client;
+    if (!client) return;
+    try {
+      const res = await client.purgeActivityHistory();
+      set({
+        activitySummary: res.summary,
+        activitySessions: [],
+        notice: {
+          kind: "info",
+          text: `Cleared ${res.deleted_count} local activity entries.`,
+        },
+      });
+    } catch (err) {
+      set({
+        notice: {
+          kind: "error",
+          text: err instanceof Error ? err.message : "Failed to clear activity history.",
+        },
+      });
+    }
+  },
+
   handleWsMessage: (envelope) => {
     const data = envelope.data ?? {};
     if (envelope.type === "auth.ok") {
@@ -1205,6 +1484,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const summary = data.tasks_summary as TaskSummary | undefined;
       const sync = data.sync_status as SyncStatus | undefined;
       const ai = data.ai_status as AIStatus | undefined;
+      const monitoringStatus = data.monitoring_status as MonitoringStatus | undefined;
       set((state) => ({
         voice: voice ?? state.voice,
         activity: recent ?? state.activity,
@@ -1212,6 +1492,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         syncStatus: sync ?? state.syncStatus,
         aiStatus: ai ?? state.aiStatus,
         pendingConfirmations: ai?.pending_confirmations ?? state.pendingConfirmations,
+        monitoringStatus: monitoringStatus ?? state.monitoringStatus,
       }));
       return;
     }
@@ -1326,6 +1607,25 @@ export const useAppStore = create<AppStore>((set, get) => ({
             step,
           ].sort((a, b) => a.index - b.index),
         }));
+      }
+      return;
+    }
+
+    if (envelope.type === "monitoring.status_changed") {
+      const nextMon = data as unknown as MonitoringStatus;
+      if (nextMon && typeof nextMon.consent_granted === "boolean") {
+        set({ monitoringStatus: nextMon });
+      }
+      return;
+    }
+
+    if (envelope.type === "monitoring.activity_updated") {
+      const nextMon = data.status as MonitoringStatus | undefined;
+      if (nextMon) {
+        set({ monitoringStatus: nextMon });
+      }
+      if (get().activeSection === "activity" || get().activeSection === "home") {
+        void get().refreshMonitoring();
       }
       return;
     }

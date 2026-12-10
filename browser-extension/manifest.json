@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Infinity Activity Bridge",
+  "version": "0.7.0",
+  "description": "Sends only the active website domain (never URLs or page content) to your local Infinity desktop app via Chrome Native Messaging.",
+  "permissions": [
+    "tabs",
+    "idle",
+    "nativeMessaging",
+    "storage",
+    "alarms"
+  ],
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Infinity Activity Bridge",
+    "default_popup": "popup.html"
+  }
+}

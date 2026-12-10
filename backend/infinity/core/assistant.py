@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 
-from infinity.ai.orchestrator import AgentOrchestrator
+from infinity.ai.orchestrator import AgentOrchestrator, is_confirmation_reply
 from infinity.automation.browser_controller import BrowserKind
 from infinity.automation.target_resolver import TargetKind, TargetResolver
 from infinity.core.command_router import CommandRouter
 from infinity.core.events import COMMAND_COMPLETED, COMMAND_RECEIVED, EventBus
-from infinity.core.intents import CommandResult
+from infinity.core.intents import CommandResult, Intent
 from infinity.core.tool_registry import ToolRegistry
 
 logger = logging.getLogger("infinity.core.assistant")
@@ -18,8 +19,31 @@ _HELP_MESSAGE = (
     "I can open applications, Chrome or Edge profiles by name, Gmail accounts, "
     "website bookmarks, folders, and saved workspace workflows, "
     "add, list, complete, or remove tasks, "
+    "log offline activities, check activity summaries, pause or resume monitoring, "
     "tell you the current time or date, pause listening, or shut down."
 )
+
+_COMPOUND_CLAUSE_RE = re.compile(
+    r"(?:\b(?:and|then|also)\b|,)\s+(?:please\s+)?(?:to\s+)?"
+    r"(?:open|launch|start|run|switch|add|create|new|remind|complete|finish|mark|"
+    r"delete|remove|list|show|check|view|log|pause|resume|tell|what|summarize)\b",
+    re.IGNORECASE,
+)
+_RICH_TASK_METADATA_RE = re.compile(
+    r"\b(?:priority|urgent|high|low|due|deadline|tomorrow|tonight|monday|tuesday|"
+    r"wednesday|thursday|friday|saturday|sunday|estimated?)\b|"
+    r"\bfor\s+\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours)\b",
+    re.IGNORECASE,
+)
+
+
+def _should_delegate_to_agent(raw_text: str, intent: Intent) -> bool:
+    """Detect compound multi-step or rich structured commands better handled by Gemini."""
+    if intent.name in {"empty", "help", "pause_listening", "shutdown"}:
+        return False
+    if _COMPOUND_CLAUSE_RE.search(raw_text):
+        return True
+    return intent.name == "create_task" and bool(_RICH_TASK_METADATA_RE.search(raw_text))
 
 
 class Assistant:
@@ -39,6 +63,14 @@ class Assistant:
         self._events = events
         self._resolver = resolver
         self._agent = agent
+
+    def is_pending_confirmation_reply(self, text: str) -> bool:
+        """Return True when a confirmation is pending and text is a valid confirm/cancel reply."""
+        return (
+            self._agent is not None
+            and bool(self._agent.permissions.list_pending())
+            and is_confirmation_reply(text)
+        )
 
     def handle_text(self, text: str) -> CommandResult:
         """Process a user text utterance and return a CommandResult."""
@@ -60,7 +92,14 @@ class Assistant:
                 return confirm_result
 
         intent = self._router.route(text)
-        result = self._dispatch(intent.name, intent.slots, raw_text=text)
+        if (
+            self._agent is not None
+            and self._agent.is_ready()
+            and _should_delegate_to_agent(text, intent)
+        ):
+            result = self._agent.handle(text)
+        else:
+            result = self._dispatch(intent.name, intent.slots, raw_text=text)
 
         self._events.publish(
             COMMAND_COMPLETED,
@@ -172,6 +211,8 @@ class Assistant:
                 "run_workflow",
                 {"workflow": slots.get("workflow", "")},
             )
+            if not tool_res.success and self._agent is not None and self._agent.is_ready():
+                return self._agent.handle(raw_text)
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
@@ -186,6 +227,8 @@ class Assistant:
             elif "shortcut" in slots:
                 params["shortcut_name"] = slots["shortcut"]
             tool_res = self._registry.invoke("open_gmail_account", params)
+            if not tool_res.success and self._agent is not None and self._agent.is_ready():
+                return self._agent.handle(raw_text)
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
@@ -233,6 +276,8 @@ class Assistant:
 
         if intent_name == "complete_task":
             tool_res = self._registry.invoke("complete_task", {"task": slots.get("task", "")})
+            if not tool_res.success and self._agent is not None and self._agent.is_ready():
+                return self._agent.handle(raw_text)
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
@@ -242,10 +287,57 @@ class Assistant:
 
         if intent_name == "delete_task":
             tool_res = self._registry.invoke("delete_task", {"task": slots.get("task", "")})
+            if not tool_res.success and self._agent is not None and self._agent.is_ready():
+                return self._agent.handle(raw_text)
             return CommandResult(
                 success=tool_res.success,
                 message=tool_res.message,
                 intent="delete_task",
+                data=tool_res.data,
+            )
+
+        if intent_name == "pause_monitoring":
+            mon_params: dict[str, object] = {}
+            if "minutes" in slots:
+                mon_params["minutes"] = int(slots["minutes"])
+            tool_res = self._registry.invoke("pause_monitoring", mon_params)
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="pause_monitoring",
+                data=tool_res.data,
+            )
+
+        if intent_name == "resume_monitoring":
+            tool_res = self._registry.invoke("resume_monitoring")
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="resume_monitoring",
+                data=tool_res.data,
+            )
+
+        if intent_name == "activity_summary":
+            tool_res = self._registry.invoke("get_activity_summary")
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="activity_summary",
+                data=tool_res.data,
+            )
+
+        if intent_name == "log_manual_activity":
+            act_params: dict[str, object] = {
+                "title": slots.get("title", ""),
+                "duration_minutes": int(slots.get("minutes", "0")),
+            }
+            if "category" in slots:
+                act_params["category"] = slots["category"]
+            tool_res = self._registry.invoke("log_manual_activity", act_params)
+            return CommandResult(
+                success=tool_res.success,
+                message=tool_res.message,
+                intent="log_manual_activity",
                 data=tool_res.data,
             )
 

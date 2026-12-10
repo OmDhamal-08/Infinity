@@ -34,18 +34,65 @@ logger = logging.getLogger("infinity.ai.orchestrator")
 _MAX_MODEL_TURNS = 4
 _COOLDOWN_RATE_LIMIT_S = 60
 _COOLDOWN_AUTH_ERROR_S = 300
+_QUERY_TOOLS = frozenset({"get_time", "get_date", "list_tasks", "get_activity_summary"})
 _T = TypeVar("_T")
 _APPROVE_PHRASES = frozenset(
-    {"yes", "y", "confirm", "approve", "approved", "proceed", "go ahead", "do it"}
+    {
+        "yes",
+        "y",
+        "confirm",
+        "confirm it",
+        "approve",
+        "approved",
+        "approve it",
+        "proceed",
+        "go ahead",
+        "do it",
+    }
 )
 _REJECT_PHRASES = frozenset(
-    {"no", "n", "cancel", "abort", "reject", "stop", "never mind", "nevermind"}
+    {
+        "no",
+        "n",
+        "cancel",
+        "cancel it",
+        "abort",
+        "reject",
+        "stop",
+        "never mind",
+        "nevermind",
+    }
 )
+_APPROVE_ALL_PHRASES = frozenset({"confirm all", "approve all", "yes all"})
+_REJECT_ALL_PHRASES = frozenset({"cancel all", "reject all", "abort all"})
+_REPLY_LEADINS = ("ok", "okay", "please", "yes", "yeah")
 
 
 def _norm_reply(text: str) -> str:
     cleaned = re.sub(r"[^\w\s]", " ", text.strip().lower())
-    return re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    for prefix in _REPLY_LEADINS:
+        if cleaned.startswith(prefix + " ") and cleaned != prefix:
+            remainder = cleaned[len(prefix) + 1 :].strip()
+            if (
+                remainder in _APPROVE_PHRASES
+                or remainder in _REJECT_PHRASES
+                or remainder in _APPROVE_ALL_PHRASES
+                or remainder in _REJECT_ALL_PHRASES
+            ):
+                return remainder
+    return cleaned
+
+
+def is_confirmation_reply(text: str) -> bool:
+    """Return True if text is an unambiguous confirmation or cancellation reply."""
+    normalized = _norm_reply(text)
+    return (
+        normalized in _APPROVE_PHRASES
+        or normalized in _REJECT_PHRASES
+        or normalized in _APPROVE_ALL_PHRASES
+        or normalized in _REJECT_ALL_PHRASES
+    )
 
 
 def _format_action_summary(action: PlannedAction) -> str:
@@ -204,15 +251,30 @@ class AgentOrchestrator:
         return True, f"Connected to {cfg.model} ({reply})."
 
     def try_resolve_text_confirmation(self, text: str) -> CommandResult | None:
-        """Resolve a single active pending confirmation when user replies confirm/cancel."""
+        """Resolve pending confirmation(s) when the user replies confirm/cancel."""
         pending = self._permissions.list_pending()
-        if len(pending) != 1:
+        if not pending:
             return None
         normalized = _norm_reply(text)
+        if normalized in _APPROVE_ALL_PHRASES:
+            results = [self.resolve_confirmation(item.id, approved=True) for item in pending]
+            return CommandResult(
+                success=all(r.success for r in results),
+                message=" ".join(r.message for r in results if r.message),
+                intent="ai_agent",
+            )
+        if normalized in _REJECT_ALL_PHRASES:
+            for item in pending:
+                self.resolve_confirmation(item.id, approved=False)
+            return CommandResult(
+                success=False,
+                message=f"Cancelled {len(pending)} pending action(s).",
+                intent="ai_confirmation",
+            )
         if normalized in _APPROVE_PHRASES:
-            return self.resolve_confirmation(pending[0].id, approved=True)
+            return self.resolve_confirmation(pending[-1].id, approved=True)
         if normalized in _REJECT_PHRASES:
-            return self.resolve_confirmation(pending[0].id, approved=False)
+            return self.resolve_confirmation(pending[-1].id, approved=False)
         return None
 
     def handle(self, prompt: str) -> CommandResult:
@@ -346,7 +408,8 @@ class AgentOrchestrator:
             )
         )
 
-        if self._key_store.has_api_key() and cfg.enabled:
+        needs_followup = any(r.tool_name in _QUERY_TOOLS or not r.success for r in batch_results)
+        if needs_followup and self._key_store.has_api_key() and cfg.enabled:
             system_instruction = self._context_builder.build_system_instruction()
             return self._run_turn_loop(
                 cfg=cfg,
@@ -443,6 +506,19 @@ class AgentOrchestrator:
                 )
                 if paused is not None:
                     return paused
+
+            if not any(r.tool_name in _QUERY_TOOLS or not r.success for r in batch_results):
+                all_ok, summary = _summarize_steps(executed_steps)
+                self._events.publish(
+                    AI_PLAN_COMPLETED,
+                    {"success": all_ok, "steps": [s.model_dump() for s in executed_steps]},
+                )
+                return CommandResult(
+                    success=all_ok,
+                    message=summary,
+                    intent="ai_agent",
+                    data={"ai_steps": [s.model_dump() for s in executed_steps]},
+                )
 
             turns.append(
                 ToolResultTurn(

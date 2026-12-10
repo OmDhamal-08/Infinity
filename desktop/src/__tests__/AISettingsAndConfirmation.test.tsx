@@ -51,6 +51,16 @@ const BASE_SETTINGS: SettingsResponse = {
     temperature: 0.1,
     privacy_notice_acknowledged: false,
   },
+  monitoring: {
+    consent_granted: false,
+    enabled: true,
+    track_window_titles: false,
+    idle_threshold_s: 300,
+    min_session_s: 2,
+    browser_extension_enabled: true,
+    browser_extension_id: "",
+    retention_days: 90,
+  },
 };
 
 const BASE_AI_STATUS: AIStatus = {

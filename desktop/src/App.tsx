@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/Button";
+import { ActivityPage } from "@/pages/ActivityPage";
 import { AutomationPage } from "@/pages/AutomationPage";
 import { HomePage } from "@/pages/HomePage";
 import { NudgePage } from "@/pages/NudgePage";
@@ -12,17 +13,6 @@ import { VoicePage } from "@/pages/VoicePage";
 import { useAppStore } from "@/stores/appStore";
 
 const UPCOMING_META = {
-  activity: {
-    title: "Activity Monitor",
-    phase: "Phase 6",
-    description:
-      "Transparent, consent-first tracking of foreground applications, active website domains, and manual offline activities.",
-    deliverables: [
-      "Event-driven Windows foreground tracking (SetWinEventHook) and idle detection",
-      "Optional Chrome MV3 extension communicating via Native Messaging",
-      "Manual offline activity logging with instant pause controls",
-    ],
-  },
   focus: {
     title: "Balanced Focus Manager",
     phase: "Phase 7",
@@ -98,6 +88,8 @@ export function App() {
     content = <AutomationPage />;
   } else if (activeSection === "tasks") {
     content = <TasksPage />;
+  } else if (activeSection === "activity") {
+    content = <ActivityPage />;
   } else if (activeSection === "settings") {
     content = <SettingsPage />;
   } else if (activeSection !== "home") {

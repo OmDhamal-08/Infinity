@@ -131,6 +131,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable console log output so stdout stays clean for the sidecar handshake.",
     )
+    subparsers.add_parser(
+        "native-host",
+        help="Run Chrome Native Messaging stdio bridge for browser domain events.",
+    )
     return parser
 
 
@@ -425,6 +429,12 @@ def _cmd_serve(
 
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return a POSIX-style exit code."""
+    check_argv = argv if argv is not None else sys.argv[1:]
+    if len(check_argv) == 1 and check_argv[0] == "native-host":
+        from infinity.monitoring.native_host import run_native_host_loop
+
+        return run_native_host_loop()
+
     parser = _build_parser()
     args = parser.parse_args(argv)
 
@@ -474,6 +484,10 @@ def main(argv: list[str] | None = None) -> int:
                 port=int(args.port),
                 token_stdin=bool(args.token_stdin),
             )
+        if args.command == "native-host":
+            from infinity.monitoring.native_host import run_native_host_loop
+
+            return run_native_host_loop()
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2

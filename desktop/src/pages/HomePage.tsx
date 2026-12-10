@@ -26,6 +26,8 @@ export function HomePage() {
     tasks,
     taskSummary,
     aiStatus,
+    monitoringStatus,
+    activitySummary,
     activity,
     commandBusy,
     sendCommand,
@@ -288,6 +290,53 @@ export function HomePage() {
                 ))}
             </ul>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Activity Snapshot */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <CardTitle>Activity Today</CardTitle>
+            <Badge
+              tone={
+                !monitoringStatus?.consent_granted
+                  ? "neutral"
+                  : monitoringStatus.paused
+                    ? "warn"
+                    : "ok"
+              }
+            >
+              {!monitoringStatus?.consent_granted
+                ? "Consent required"
+                : monitoringStatus.paused
+                  ? "Paused"
+                  : monitoringStatus.is_idle
+                    ? "Idle"
+                    : "Active"}
+            </Badge>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => setActiveSection("activity")}>
+            Open Activity
+          </Button>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs">
+          <div className="text-[var(--text-secondary)]">
+            {monitoringStatus?.current_app
+              ? `Current: ${monitoringStatus.current_app}`
+              : "No active foreground session"}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="ok">
+              Productive: {Math.round((activitySummary?.productive_seconds ?? 0) / 60)}m
+            </Badge>
+            <Badge tone="accent">
+              Learning: {Math.round((activitySummary?.learning_seconds ?? 0) / 60)}m
+            </Badge>
+            <Badge tone="neutral">
+              Total: {Math.round((activitySummary?.total_active_seconds ?? 0) / 60)}m
+            </Badge>
+          </div>
         </CardContent>
       </Card>
     </div>

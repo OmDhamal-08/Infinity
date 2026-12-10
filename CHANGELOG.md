@@ -430,3 +430,78 @@ All notable project changes are recorded here in chronological order with a uniq
   - Frontend: `tsc --noEmit` Passed; `vitest run` **9 passed** (4 test files); `vite build` Passed (`4.15 s`)
   - Rust: `cargo test` **2 passed**; `cargo clippy` Passed (0 warnings)
 - **Current Status:** Completed on `feature/phase5-gemini-agent`
+
+---
+
+## CHANGE-013 — Phase 6: Activity Monitoring & Chrome/Edge Native Messaging
+
+- **Date:** 2026-12-10
+- **Feature / Modification:** Implemented Phase 6 consent-first local activity monitoring: Alembic `0003_activity_monitoring` tables (`activity_sessions`, `activity_rules`), `ActivityRepository`, deterministic + user-overridable `ActivityClassifier`, `ActivityService` (consent gate, indefinite/timed pause, flicker filtering, idle cutoffs, browser vs. app deduplication, manual offline logging), event-driven `WindowsMonitor` (`SetWinEventHook`, `ApplicationFrameHost.exe` UWP child-process resolution, `GetLastInputInfo` idle & sleep-gap detection), least-privilege Chrome/Edge MV3 extension (`browser-extension/`) over a current-user-restricted Windows Named Pipe (`native_host.py`, `pipe_server.py`, `native_installer.py`), `monitoring_tools.py` + `CommandRouter` patterns + `ContextBuilder` summary grounding, `/api/v1/monitoring/*` REST & WebSocket events, **Activity** screen (`ActivityPage.tsx`), Home **Activity Today** card, Settings monitoring controls, and Windows system tray **Pause / Resume Monitoring**.
+- **Reason for Change:** Deliver Phase 6 of the implementation roadmap so desktop applications, website domains, and offline activities are accurately tracked locally with explicit consent, zero keystroke/screenshot/incognito capture, and accessible UI/tray pause controls.
+- **Files Created:**
+  - `backend/alembic/versions/0003_activity_monitoring.py`
+  - `backend/infinity/monitoring/__init__.py`, `repository.py`, `classifier.py`, `activity_service.py`, `windows_monitor.py`, `pipe_server.py`, `native_host.py`, `native_installer.py`
+  - `backend/infinity/core/tools/monitoring_tools.py`
+  - `backend/tests/unit/test_monitoring_repository.py`, `test_monitoring_classifier.py`, `test_activity_service.py`, `test_windows_monitor.py`, `test_native_messaging.py`, `test_monitoring_tools.py`, `test_monitoring_api.py`
+  - `browser-extension/manifest.json`, `background.js`, `popup.html`, `popup.js`, `README.md`
+  - `desktop/src/pages/ActivityPage.tsx`
+  - `desktop/src/__tests__/ActivityPage.test.tsx`
+  - `docs/decisions/ADR-0007-activity-monitoring-and-native-messaging.md`
+- **Files Modified:**
+  - `backend/pyproject.toml`, `backend/infinity/__init__.py` (bumped to `0.7.0`)
+  - `backend/infinity/config/settings.py` (added `MonitoringSettings`)
+  - `backend/infinity/core/events.py`, `command_router.py`, `assistant.py`, `bootstrap.py`
+  - `backend/infinity/database/models.py`, `data_transfer.py`
+  - `backend/infinity/ai/context_builder.py`
+  - `backend/infinity/__main__.py` (added `native-host` subcommand fast-path)
+  - `backend/infinity/api/schemas.py`, `runtime.py`, `app.py` (added `/api/v1/monitoring/*` routes, `monitoring_status` WS snapshot, and OS monitor lifecycle wiring)
+  - `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json` (bumped to `0.7.0`)
+  - `desktop/src/types/api.ts`, `lib/api.ts`, `stores/appStore.ts`, `components/layout/AppShell.tsx`, `App.tsx`, `pages/HomePage.tsx`, `pages/SettingsPage.tsx`, `__tests__/App.test.tsx`, `__tests__/AISettingsAndConfirmation.test.tsx`
+  - `desktop/src-tauri/src/tray.rs` (added **Pause / Resume Monitoring**)
+  - `README.md`, `PROJECT_EXPLANATION.md`, `ARCHITECTURE.md`, `docs/implementation-roadmap.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Used `ctypes` (`SetWinEventHook`, `EnumChildWindows`, `GetLastInputInfo`) + `psutil` for event-driven foreground tracking, UWP child PID resolution, and inactivity cutoffs without adding `pywinauto`.
+  - Built a per-user SID-ACL Named Pipe (`\\.\pipe\infinity.monitoring.<sid_hash>`) bridged to `infinity native-host` and the MV3 extension (`HKCU` Chrome/Edge registration) so website tracking stays domain-only, excludes incognito, and honors Infinity's consent/pause state in real time.
+  - Deduplicated browser `app` sessions against overlapping `website` sessions in `ActivityService.daily_summary()` and kept detailed activity tables strictly in local SQLite.
+- **Tests Performed:**
+  - Full quality suite: `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+  - Packaged PyInstaller `--onedir` build (`.\scripts\build_sidecar.ps1`) + cold smoke test on `desktop/src-tauri/resources/backend/infinity-backend.exe` (`INFINITY_READY`, `0.7.0` health check, Alembic `0003`, `/api/v1/monitoring/{status,manual,summary}`, `/api/v1/shutdown`)
+- **Test Results:**
+  - `ruff check`: Passed (0 errors); `ruff format --check`: Passed (129 files formatted)
+  - `pyright`: Passed (0 errors, 0 warnings, 0 informations)
+  - `pytest` (`-m "not hardware"`): **200 passed** in 64.72 s (**88% coverage** across `infinity`)
+  - Frontend: `tsc --noEmit` Passed; `vitest run` **12 passed** (5 test files); `vite build` Passed (`7.70 s`)
+  - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (0 warnings)
+  - Packaged sidecar smoke test (`infinity-backend.exe`): Passed (`0.7.0` ready on `127.0.0.1`, `/api/v1/monitoring/status` 200, `/api/v1/monitoring/manual` 201, `/api/v1/monitoring/summary` 200, exit `0`)
+- **Current Status:** Completed on `feature/phase6-activity-monitoring`
+
+---
+
+## CHANGE-014 — Gemini Timeout/Quota Hardening, Voice Confirmation Flow & Compound Task Routing
+
+- **Date:** 2026-12-10
+- **Feature / Modification:** Raised default Gemini `timeout_s` from `20.0` s to `45.0` s with explicit `504` diagnostics, eliminated redundant post-action Gemini synthesis calls and startup `models.list()` fetches, enabled bare voice `"Confirm."` / `"Cancel."` replies without wake words when confirmations are pending, allowed text/voice resolution when multiple confirmations are queued, and routed compound multi-step or rich task commands directly to `AgentOrchestrator` with bookmark-aware `OpenUrlTool`.
+- **Reason for Change:** Prevent `504 DEADLINE_EXCEEDED` aborts on thinking-enabled Gemini models, reduce unnecessary API quota usage, unblock hands-free voice approval of queued confirmations, and ensure multi-step/rich natural-language commands are not swallowed by single-intent offline regexes.
+- **Files Created:** None
+- **Files Modified:**
+  - `backend/infinity/config/settings.py`, `backend/infinity/api/schemas.py` (`timeout_s = 45.0`, max `120.0`)
+  - `backend/infinity/ai/gemini_client.py` (`504` error handling), `orchestrator.py` (skip follow-up synthesis on action-only plans, include `get_activity_summary` in `_QUERY_TOOLS`, resolve latest pending confirmation with `is_confirmation_reply()` and `confirm all` / `cancel all`), `context_builder.py` (include bookmark URLs and folder paths)
+  - `backend/infinity/core/assistant.py` (`_should_delegate_to_agent`, `is_pending_confirmation_reply`, failed-target fallback to Gemini), `bootstrap.py`, `tools/browser_tools.py` (`OpenUrlTool` bookmark resolution)
+  - `backend/infinity/voice/voice_manager.py` (accept bare confirm/cancel replies in STT wake mode when a confirmation is pending)
+  - `backend/tests/unit/test_gemini_client.py`, `test_ai_orchestrator.py`, `test_voice_manager.py`
+  - `desktop/src/stores/appStore.ts`, `pages/SettingsPage.tsx` (lazy model discovery when opening AI Assistant tab)
+  - `README.md`, `CHANGELOG.md`
+- **Files Deleted:** None
+- **Implementation Summary:**
+  - Action-only tool plans now verify and summarize tool results directly in 1 Gemini turn instead of 2, and `appStore.initialize()` no longer calls `GET /api/v1/ai/models` on startup.
+  - `Assistant._should_delegate_to_agent()` detects compound conjunction+verb patterns and rich task metadata (`priority`, `due`, `for <N> minutes/hours`) while keeping simple single tasks like `"add task buy milk and eggs"` offline.
+  - `VoiceManager._process_stt_wake_frame()` accepts bare confirmation replies when `Assistant.is_pending_confirmation_reply()` is true.
+- **Tests Performed:**
+  - `.\scripts\check.ps1` (`ruff check`, `ruff format --check`, `pyright`, `pytest -m "not hardware" --cov=infinity`, `npm run typecheck`, `npm test`, `npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`)
+- **Test Results:**
+  - `ruff check`, `ruff format --check` (`129` files), `pyright` (`0` errors): Passed
+  - `pytest` (`-m "not hardware"`): **203 passed** (`88%` coverage across `infinity`)
+  - Frontend: `tsc --noEmit` Passed; `vitest run` **12 passed** (`5` test files); `vite build` Passed (`7.55 s`)
+  - Rust: `cargo test` **2 passed**; `cargo clippy --all-targets -- -D warnings` Passed (`0` warnings)
+- **Current Status:** Completed on `feature/phase6-activity-monitoring`

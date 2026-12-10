@@ -80,9 +80,22 @@ class AISettings(BaseModel):
     model: str = "gemini-3.6-flash"
     confirmation_mode: Literal["destructive", "all"] = "destructive"
     max_plan_steps: int = Field(default=6, ge=1, le=12)
-    timeout_s: float = Field(default=20.0, ge=5.0, le=90.0)
+    timeout_s: float = Field(default=45.0, ge=5.0, le=120.0)
     temperature: float = Field(default=0.1, ge=0.0, le=1.0)
     privacy_notice_acknowledged: bool = False
+
+
+class MonitoringSettings(BaseModel):
+    """Consent-first local activity monitoring preferences."""
+
+    consent_granted: bool = False
+    enabled: bool = True
+    track_window_titles: bool = False
+    idle_threshold_s: int = Field(default=300, ge=30, le=3600)
+    min_session_s: int = Field(default=2, ge=0, le=30)
+    browser_extension_enabled: bool = True
+    browser_extension_id: str = ""
+    retention_days: int = Field(default=90, ge=7, le=3650)
 
 
 class Settings(BaseSettings):
@@ -110,6 +123,7 @@ class Settings(BaseSettings):
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
     sync: SyncSettings = Field(default_factory=SyncSettings)
     ai: AISettings = Field(default_factory=AISettings)
+    monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
 
     @property
     def resolved_data_dir(self) -> Path:

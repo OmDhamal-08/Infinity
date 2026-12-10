@@ -1,6 +1,6 @@
 # Infinity — Technical Architecture and Engineering Decisions
 
-> Last updated: 2026-12-09 (Phase 5 — Gemini & Agentic Intelligence, `CHANGE-009`)
+> Last updated: 2026-12-10 (Phase 6 — Activity Monitoring, `CHANGE-013`)
 
 ---
 
@@ -77,7 +77,7 @@ Infinity uses a modular, layered, local-first architecture that separates the de
 | **Text-to-Speech** | `piper-tts` behind `TextToSpeech` protocol + `pywin32` SAPI fallback | High-quality local neural voices with zero cloud calls; SAPI guarantees speech output even if Piper voice models are absent. | Cloud TTS (latency/cost); Edge-TTS (unofficial network dependency). | Maintained `piper-tts` (`OHF-Voice/piper1-gpl`) is **GPL-3.0**—acceptable for personal/portfolio use, behind a clean interface for easy replacement before any commercial distribution. |
 | **Browser/Gmail Launch** | Chrome `--profile-directory` + `mail.google.com/mail/u/N/` | Simple, reliable, zero credential handling; Playwright stays focused on UI testing. | Playwright automation (heavy, brittle for logged-in personal profiles). | Relies on user-configured profile directory names. |
 | **Frontend Animation** | `motion` (`motion/react`) | Current package name after Framer Motion rebrand. | Legacy `framer-motion` package name. | None; drop-in successor. |
-| **Browser Extension Bridge** | Chrome Native Messaging (recommended) | Authenticated by Chrome extension ID with no open localhost port required. | Localhost HTTP with one-time pairing token (extra port exposure). | Requires a small Windows registry manifest entry (decided in Phase 6). |
+| **Browser Extension Bridge** | Chrome Native Messaging over per-user Named Pipe | Authenticated by Chrome/Edge extension ID in `HKCU` with no open localhost port required; Named Pipe checks live consent/pause state. | Localhost HTTP with one-time pairing token (extra port exposure); direct decoupled SQLite writes (bypasses pause state). | Unpacked extension requires pasting the 32-char Extension ID once (`ADR-0007`). |
 
 ---
 
@@ -269,3 +269,19 @@ All components below are **Implemented and Tested** across `backend/infinity/ai/
 ### 9.2 Hybrid Routing, Local API & Desktop UI
 - **`Assistant.handle_text()` (`assistant.py`):** Resolves any active single pending confirmation first, runs deterministic `CommandRouter` offline, and falls back to `AgentOrchestrator` only on `unknown` intents or unresolved compound/natural-language `open_*` queries when AI is enabled and configured.
 - **API & UI:** Exposes `/api/v1/ai/{status,key,keys/{id}/activate,keys/{id},test,models,confirmations,confirmations/{id}/approve,confirmations/{id}/reject}` plus WebSocket snapshot `ai_status`, the **Settings → AI Assistant** tab (privacy/free-tier acknowledgment, live compatible model discovery + custom model ID input, policy selectors, Credential Manager multi-key pool controls), and `PendingConfirmationsBanner` on Home and Voice screens.
+
+---
+
+## 10. Implemented: Phase 6 — Activity Monitoring (`CHANGE-013`, `ADR-0007`)
+
+All components below are **Implemented and Tested** across `backend/infinity/monitoring/`, `backend/alembic/versions/0003_activity_monitoring.py`, `backend/infinity/core/tools/monitoring_tools.py`, `browser-extension/`, `desktop/src/pages/ActivityPage.tsx`, and `desktop/src-tauri/src/tray.rs` (version `0.7.0`).
+
+### 10.1 Local Schema, Classifier & Service (`backend/infinity/monitoring/`, `backend/alembic/`)
+- **`0003_activity_monitoring.py` & `models.py`:** Adds local-only `activity_sessions` (`kind`, `subject`, `identifier`, `category`, `browser`, optional `window_title`, `notes`, `started_at`, `ended_at`, `duration_seconds`) and `activity_rules` (unique `(kind, pattern)` user overrides). Activity logs never sync to Supabase.
+- **`classifier.py` (`ActivityClassifier`):** Resolves app executables and normalized domains (`normalize_domain()` rejecting non-HTTP/HTTPS schemes) in strict precedence: user `activity_rules` → `AppStore` entries → built-in defaults → `unknown`.
+- **`activity_service.py` (`ActivityService`):** Enforces explicit `consent_granted` gating, supports indefinite or timed pause (`paused_until`), discards sub-`min_session_s` alt-tab flickers, closes active sessions at `now - idle_seconds` when idle begins, deduplicates overlapping `website` sessions against browser `app` sessions in `daily_summary()`, and logs manual offline activities.
+
+### 10.2 Win32 Monitoring & Chrome/Edge Native Messaging
+- **`windows_monitor.py` (`WindowsMonitor`):** Hooks `EVENT_SYSTEM_FOREGROUND` via `SetWinEventHook` on a dedicated Win32 message-pump thread (`ctypes`), resolves UWP `ApplicationFrameHost.exe` child PIDs via `EnumChildWindows` without admin privileges, and queries `GetLastInputInfo` + wraparound-safe `GetTickCount()` every 5 s (plus sleep-gap closure).
+- **`pipe_server.py`, `native_host.py`, `native_installer.py`, & `browser-extension/`:** Least-privilege MV3 extension (`tabs`, `idle`, `nativeMessaging`, `storage`, `alarms`; `incognito: not_allowed`) strips URLs to hostnames and communicates via 4-byte length-prefixed JSON (`infinity native-host`) over a current-user SID DACL Named Pipe (`\\.\pipe\infinity.monitoring.<sid_hash>`), registered in `HKCU` for Chrome and Edge.
+- **Tools, UI & Tray:** Registers `log_manual_activity`, `get_activity_summary`, `pause_monitoring`, and `resume_monitoring`, exposes `/api/v1/monitoring/*` routes, adds **Activity** (`ActivityPage.tsx`) + Home **Activity Today** card + Settings monitoring controls, and adds **Pause / Resume Monitoring** to the Windows system tray.
